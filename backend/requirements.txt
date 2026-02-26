@@ -1,0 +1,9 @@
+fastapi
+uvicorn
+pandas
+openpyxl
+google-genai
+python-multipart
+pydantic
+scipy
+python-dotenv

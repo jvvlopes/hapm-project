@@ -1,0 +1,17 @@
+# OBJETIVOS ESTRATÉGICOS (PESOS DE ANÁLISE)
+
+1. SEGURANÇA & ESTABILIDADE [PESO: CRÍTICO]
+- Foco: Redução de débito técnico e mitigação de vazamento de dados.
+- Alvos: Proteção de dados, refatoração de segurança, conformidade.
+
+2. EXPANSÃO & ONBOARDING [PESO: ALTO]
+- Foco: Aquisição de novos usuários e redução de fricção.
+- Alvos: Logins sociais (SSO), fluxos de cadastro simplificados, tutoriais.
+
+3. INOVAÇÃO EM IA [PESO: MÉDIO/ALTO]
+- Foco: Automação de tarefas repetitivas e produtividade.
+- Alvos: Features baseadas em LLM, chatbots, automação de processos.
+
+# CRITÉRIOS DE DESEMPATE
+- Maior pontuação em SEGURANÇA prevalece sobre EXPANSÃO.
+- IA deve ser avaliada pelo potencial de economia de tempo do usuário.

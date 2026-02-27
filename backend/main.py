@@ -1,6 +1,6 @@
 from fastapi import FastAPI, UploadFile, File
 from fastapi.middleware.cors import CORSMiddleware
-import json
+import asyncio 
 import scipy.stats as stats
 
 from utils.data_parser import excel_to_canonical_json
@@ -33,9 +33,10 @@ async def upload_file(file: UploadFile = File(...)):
         "backlog": backlog_items
     }
 
-    # 1º PASSO: IA avalia o texto E INFERE dados faltantes (Data Imputation)
+    # 1º PASSO: IA avalia o texto E INFERE dados faltantes
     for item in system_data["backlog"]:
-        ai_data = evaluate_semantics(item)
+        # NOTA: Agora usamos 'await' pois a função é assíncrona e tem retry
+        ai_data = await evaluate_semantics(item)
         
         # Aplica os scores semânticos
         item["innovation_score"] = ai_data.get("innovation_score", 5)
@@ -43,17 +44,20 @@ async def upload_file(file: UploadFile = File(...)):
         item["semantic_value_score"] = ai_data.get("semantic_value_score", 5)
         item["ai_justification"] = ai_data.get("ai_justification", "")
         
-        # Injeta os dados quantitativos que a IA "adivinhou" para suprir o que o PM esqueceu
+        # Injeta os dados quantitativos que a IA "adivinhou"
         item["ai_imputed_fields"] = []
         if "imputed_metrics" in ai_data:
             for key, predicted_value in ai_data["imputed_metrics"].items():
                 item[key] = predicted_value
                 item["ai_imputed_fields"].append(key)
+        
+        # ESPERA 3 SEGUNDOS: Aumentamos o delay para garantir estabilidade no plano Free
+        await asyncio.sleep(3)
 
-    # 2º PASSO: Agora que a planilha está "completa", rodamos a Matemática Exata
+    # 2º PASSO: Processamento quantitativo (RICE/WSJF)
     system_data["backlog"] = process_quantitative(system_data["backlog"])
 
-    # 3º PASSO: Fusão (O Score Híbrido Final)
+    # 3º PASSO: Fusão Final
     final_data = fuse_scores(system_data)
     
     logger.info("Priorização finalizada com sucesso.")

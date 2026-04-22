@@ -1,23 +1,26 @@
 import os
+from database.models import SessionLocal, Sprint
 from utils.logger import get_logger
 
 logger = get_logger("ContextInjector")
 
 def get_strategic_context() -> str:
-    """
-    Lê as diretrizes de negócio estáticas para injeção de contexto no LLM.
-    Isso substitui a complexidade de um RAG vetorial por uma injeção direta e eficiente.
-    """
+    # 1. Lê a estratégia estática da diretoria
+    base_context = ""
     context_path = os.path.join(os.path.dirname(__file__), "..", "data", "strategic_context.txt")
+    if os.path.exists(context_path):
+        with open(context_path, "r", encoding="utf-8") as f:
+            base_context = f.read().strip()
+            
+    # 2. Puxa as lições da última Sprint do Banco de Dados para evoluir a IA
+    db = SessionLocal()
     try:
-        if os.path.exists(context_path):
-            with open(context_path, "r", encoding="utf-8") as f:
-                content = f.read().strip()
-                logger.info("Contexto estratégico carregado com sucesso para injeção.")
-                return content
-        else:
-            logger.warning("Arquivo strategic_context.txt não encontrado.")
-            return "Priorize o valor para o cliente e a estabilidade do sistema."
-    except Exception as e:
-        logger.error(f"Erro ao ler contexto estratégico: {e}")
-        return ""
+        last_closed_sprint = db.query(Sprint).filter(Sprint.status == "closed").order_by(Sprint.id.desc()).first()
+        if last_closed_sprint and last_closed_sprint.ai_learnings:
+            evolution_context = f"\n\n[APRENDIZADOS DE SPRINTS ANTERIORES PARA CALIBRAR CÁLCULOS]:\n{last_closed_sprint.ai_learnings}"
+            base_context += evolution_context
+            logger.info("Lições de Sprints anteriores injetadas no contexto da IA.")
+    finally:
+        db.close()
+        
+    return base_context

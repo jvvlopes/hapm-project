@@ -3,7 +3,8 @@ uvicorn
 pandas
 openpyxl
 google-genai
+python-dotenv
 python-multipart
+sqlalchemy
 pydantic
 scipy
-python-dotenv

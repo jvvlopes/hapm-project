@@ -57,7 +57,6 @@ async def evaluate_semantics(item: dict, retries: int = 3) -> dict:
         try:
             logger.info(f"Chamando Gemini para: {feature_title} (Tentativa {attempt + 1})")
             
-            # Usando gemini-1.5-flash que é o cavalo de batalha mais estável
             response = client.models.generate_content(
                 model='gemini-2.5-flash',
                 contents=prompt,

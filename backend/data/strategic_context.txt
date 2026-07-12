@@ -1,17 +1,34 @@
-# OBJETIVOS ESTRATÉGICOS (PESOS DE ANÁLISE)
+# CONTEXTO ESTRATÉGICO — EMPRESA DE TECNOLOGIA (PADRÃO)
+# Aplicável à maioria de produtos SaaS, startups e times de produto digitais.
 
-1. SEGURANÇA & ESTABILIDADE [PESO: CRÍTICO]
-- Foco: Redução de débito técnico e mitigação de vazamento de dados.
-- Alvos: Proteção de dados, refatoração de segurança, conformidade.
+## 1. VALOR AO CLIENTE & RETENÇÃO  [PESO: CRÍTICO]
+Foco: Entregar funcionalidades que resolvem problemas reais e aumentam satisfação contínua.
+Alvos: Redução de churn, aumento de NPS, UX fluida, funcionalidades core do produto.
+Sinal positivo: feature usada pela maioria dos usuários ativos, reduz fricção ou dor recorrente.
 
-2. EXPANSÃO & ONBOARDING [PESO: ALTO]
-- Foco: Aquisição de novos usuários e redução de fricção.
-- Alvos: Logins sociais (SSO), fluxos de cadastro simplificados, tutoriais.
+## 2. SEGURANÇA, PRIVACIDADE & CONFORMIDADE  [PESO: CRÍTICO]
+Foco: Proteção de dados dos usuários, estabilidade e conformidade regulatória (LGPD/GDPR).
+Alvos: Autenticação segura, criptografia, auditoria de acessos, zero downtime, correção de vulnerabilidades.
+Sinal positivo: elimina risco de exposição de dados ou penalidade regulatória.
 
-3. INOVAÇÃO EM IA [PESO: MÉDIO/ALTO]
-- Foco: Automação de tarefas repetitivas e produtividade.
-- Alvos: Features baseadas em LLM, chatbots, automação de processos.
+## 3. CRESCIMENTO & AQUISIÇÃO  [PESO: ALTO]
+Foco: Reduzir fricção no onboarding e aumentar conversão de novos usuários ou clientes.
+Alvos: Fluxos de cadastro simplificados, SSO/OAuth, integrações com ferramentas populares, planos e pricing.
+Sinal positivo: aumenta taxa de ativação na primeira semana ou reduz abandono no funil.
 
-# CRITÉRIOS DE DESEMPATE
-- Maior pontuação em SEGURANÇA prevalece sobre EXPANSÃO.
-- IA deve ser avaliada pelo potencial de economia de tempo do usuário.
+## 4. SAÚDE TÉCNICA & ESCALABILIDADE  [PESO: MÉDIO/ALTO]
+Foco: Manutenibilidade, performance e redução de débito técnico que bloqueia entregas futuras.
+Alvos: Refatoração de código legado crítico, otimização de queries, cobertura de testes, CI/CD.
+Sinal positivo: remove bloqueador para outras features ou melhora tempo de resposta do sistema.
+
+## 5. INOVAÇÃO & DIFERENCIAÇÃO  [PESO: MÉDIO]
+Foco: Funcionalidades que diferenciam o produto da concorrência e criam vantagem competitiva.
+Alvos: Automação com IA, integrações estratégicas, personalização, funcionalidades premium.
+Sinal positivo: funcionalidade inexistente nos concorrentes diretos ou que gera economia de tempo mensurável.
+
+## CRITÉRIOS DE DESEMPATE
+- Segurança prevalece sobre qualquer categoria quando há risco real de exposição de dados.
+- Retenção prevalece sobre Crescimento quando a base atual apresenta sinais de churn.
+- Features de alto impacto para muitos usuários têm preferência sobre as de nicho.
+- Débito técnico que bloqueia entregas ou gera instabilidade sobe de prioridade automaticamente.
+- Inovação com IA deve ser avaliada pelo tempo economizado por usuário (ROI de produtividade).

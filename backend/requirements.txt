@@ -1,10 +1,22 @@
+# HAPM Backend — Dependencies
+# Atualizado: Ollama Edition (sem google-genai, sem dependência de cloud)
+
+# ── Web Framework ──────────────────────────────────────────────────────────────
 fastapi
-uvicorn
-pandas
-openpyxl
-google-genai
-python-dotenv
+uvicorn[standard]
 python-multipart
+
+# ── Banco de Dados ─────────────────────────────────────────────────────────────
 sqlalchemy
 pydantic
+
+# ── Processamento de Dados ─────────────────────────────────────────────────────
+pandas
+openpyxl
 scipy
+
+# ── HTTP Client (Ollama local) ─────────────────────────────────────────────────
+httpx           # substitui google-genai — cliente async para a API do Ollama
+
+# ── Utilitários ────────────────────────────────────────────────────────────────
+python-dotenv

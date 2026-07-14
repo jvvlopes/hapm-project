@@ -193,12 +193,20 @@ function App() {
   const [contextSaving, setContextSaving]   = useState(false);
   const [showResetModal, setShowResetModal] = useState(false);
 
+  // Pesos da fusão (percentuais inteiros — soma sempre 100)
+  const [weights, setWeights]           = useState({ q: 40, s: 40, e: 20 });
+  const [weightsSaving, setWeightsSaving] = useState(false);
+
+  // Dashboard
+  const [dashboard, setDashboard] = useState(null);
+
   // Auto-scroll logs
   useEffect(() => { logsEndRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [processingLogs]);
   useEffect(() => { checkOllama(); recoverActiveSprint(); fetchPrioritizations(); }, []);
   useEffect(() => { if (activeTab === 'history' || activeTab === 'sprints') { fetchHistory(); }
-                    if (activeTab === 'history') fetchContext();
+                    if (activeTab === 'history') { fetchContext(); fetchWeights(); }
                     if (activeTab === 'planning') fetchPrioritizations();
+                    if (activeTab === 'dashboard') fetchDashboard();
                     if (activeTab === 'sprints' && sprintPhase === 'idle') recoverActiveSprint(); }, [activeTab]);
 
   const checkOllama = async () => {
@@ -226,6 +234,46 @@ function App() {
   };
   const fetchContext = async () => {
     try { const r = await fetch(`${API}/strategic-context`); const d = await r.json(); setStrategicContext(d.content || ''); } catch {}
+  };
+  const fetchDashboard = async () => {
+    try { const r = await fetch(`${API}/dashboard`); setDashboard(await r.json()); } catch {}
+  };
+
+  const fetchWeights = async () => {
+    try {
+      const r = await fetch(`${API}/weights`); const d = await r.json();
+      const q = Math.round((d.quantitative_weight ?? 0.4) * 100);
+      const s = Math.round((d.semantic_weight ?? 0.4) * 100);
+      setWeights({ q, s, e: 100 - q - s });
+    } catch {}
+  };
+
+  // Move um slider e redistribui o restante proporcionalmente entre os outros dois (soma sempre 100)
+  const handleWeightChange = (key, rawVal) => {
+    const val = Math.max(0, Math.min(100, Math.round(rawVal)));
+    setWeights(prev => {
+      const others = ['q', 's', 'e'].filter(k => k !== key);
+      const rest = 100 - val;
+      const prevSum = prev[others[0]] + prev[others[1]];
+      const a = prevSum <= 0 ? Math.round(rest / 2)
+                             : Math.min(rest, Math.round(rest * prev[others[0]] / prevSum));
+      return { ...prev, [key]: val, [others[0]]: a, [others[1]]: rest - a };
+    });
+  };
+
+  const handleSaveWeights = async () => {
+    setWeightsSaving(true);
+    try {
+      const body = {
+        quantitative_weight: weights.q / 100,
+        semantic_weight:     weights.s / 100,
+        strategic_weight:    weights.e / 100,
+      };
+      const r = await fetch(`${API}/weights`,
+        { method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body) });
+      if (!r.ok) { const err = await r.json(); alert(err.detail || 'Erro ao salvar pesos.'); setWeightsSaving(false); return; }
+      setTimeout(() => setWeightsSaving(false), 1500);
+    } catch { setWeightsSaving(false); alert('Erro ao salvar pesos.'); }
   };
   const fetchVelocity = async () => {
     try { const r = await fetch(`${API}/sprints/velocity`); setVelocityInfo(await r.json()); } catch {}
@@ -665,6 +713,7 @@ function App() {
   const TABS = [
     { id:'planning',    label:'📋 Planning' },
     { id:'sprints',     label:`🏃 ${sprintLabel}`, highlight: sprintPhase !== 'idle' },
+    { id:'dashboard',   label:'📈 Dashboard' },
     { id:'history',     label:'📊 Histórico' },
     { id:'methodology', label:'🧮 Metodologia' },
   ];
@@ -697,6 +746,14 @@ function App() {
   );
 
   const fmt = (iso) => iso ? new Date(iso).toLocaleDateString('pt-BR', { day:'2-digit', month:'2-digit', year:'numeric' }) : '—';
+
+  // Pesos reais da priorização exibida (vêm no resultado; 40/40/20 é só o fallback de resultados antigos)
+  const wc = results?.weight_configuration || {};
+  const wQ = wc.quantitative_weight ?? 0.4, wS = wc.semantic_weight ?? 0.4, wE = wc.strategic_weight ?? 0.2;
+  const pQ = Math.round(wQ * 100), pS = Math.round(wS * 100), pE = Math.round(wE * 100);
+  const fw = (w) => String(Math.round(w * 100) / 100).replace('.', ',');
+  const fmtRaw = (v) => v == null ? '?' : Number(v).toLocaleString('pt-BR', { maximumFractionDigits: 2 });
+  const fmtN   = (v) => v == null ? '?' : String(v).replace('.', ',');
 
   // ── PLANNING VIEW ──────────────────────────────────────────────────────────
   const PlanningView = (
@@ -775,7 +832,7 @@ function App() {
         <div className="results-section">
           <div className="results-header">
             <div><h3>Priorização Concluída</h3>
-              <p className="results-meta">{results.backlog.length} features · fusão 40% Q + 40% S + 20% E · {ollamaStatus?.active_model || 'llama3'}</p>
+              <p className="results-meta">{results.backlog.length} features · fusão {pQ}% Q + {pS}% S + {pE}% E · {ollamaStatus?.active_model || 'llama3'}</p>
             </div>
             <button className="btn-primary" onClick={openSprintModal}
               disabled={sprintPhase !== 'idle' || selectedItems.length === 0}
@@ -822,13 +879,15 @@ function App() {
                     checked={selectedRanks.size === results.backlog.length && results.backlog.length > 0}
                     onChange={toggleSelectAll} title="Selecionar todas" />
                 </th>
-                <th>#</th><th>Feature</th><th>Análise IA</th><th>Score</th><th title="40% Quantitativo | 40% Semântico | 20% Estratégico">Q · S · E</th><th>SP</th><th>Prioridade</th><th></th>
+                <th>#</th><th>Feature</th><th>Análise IA</th><th>Score</th><th title={`${pQ}% Quantitativo | ${pS}% Semântico | ${pE}% Estratégico`}>Q · S · E</th><th>SP</th><th>Prioridade</th><th></th>
               </tr></thead>
               <tbody>
                 {results.backlog.map(item => {
                   const isOpen = expandedRow === item.priority_rank;
                   const rb  = item.rice_breakdown || {};
                   const wb2 = item.wsjf_breakdown || {};
+                  // Drafts antigos (cálculo anterior) não têm os normalizados por indicador — fallback gracioso
+                  const hasNorm = item.rice_norm != null && item.wsjf_norm != null && item.ve_norm != null;
                   return (
                     <React.Fragment key={item.priority_rank}>
                       <tr className={`result-row ${isOpen ? 'result-row--open' : ''} ${!selectedRanks.has(item.priority_rank) ? 'result-row--excluded' : ''}`}
@@ -863,16 +922,27 @@ function App() {
                             )}
                             <div className="detail-engines">
                               <div className="detail-engine detail-engine-q">
-                                <div className="de-title"><span className="pill pill-q">Q</span>40% Motor Quantitativo</div>
+                                <div className="de-title"><span className="pill pill-q">Q</span>{pQ}% Motor Quantitativo</div>
                                 <div className="de-rows">
-                                  <div className="de-row"><span className="de-key">RICE</span><span className="de-formula">({rb.r??'?'} × {rb.i??'?'} × {rb.c??'?'}) ÷ {rb.e??'?'}</span><span className="de-val">{item.rice_score?.toFixed(2)??'?'}</span></div>
-                                  <div className="de-row"><span className="de-key">WSJF</span><span className="de-formula">({wb2.bv??'?'} + {wb2.tc??'?'} + {wb2.rr??'?'}) ÷ {wb2.js??'?'}</span><span className="de-val">{item.wsjf_score?.toFixed(2)??'?'}</span></div>
-                                  <div className="de-row"><span className="de-key">Value/Effort</span><span className="de-formula">{wb2.bv??'?'} ÷ {item.effort_story_points??'?'}</span><span className="de-val">{item.value_effort_score?.toFixed(2)??'?'}</span></div>
-                                  <div className="de-row de-row-result"><span className="de-key">Normalizado (Min-Max)</span><span className="de-formula">→ 0–10</span><span className="de-val de-val-strong">{item.quantitative_score_normalized}</span></div>
+                                  <div className="de-row"><span className="de-key">RICE</span><span className="de-formula">({rb.r??'?'} × {rb.i??'?'} × {rb.c??'?'}) ÷ {rb.e??'?'}</span>
+                                    <span className="de-val">{hasNorm
+                                      ? <>{fmtRaw(item.rice_score)} <span className="de-arrow">→</span> <strong>{fmtN(item.rice_norm)}</strong></>
+                                      : (item.rice_score?.toFixed(2) ?? '?')}</span></div>
+                                  <div className="de-row"><span className="de-key">WSJF</span><span className="de-formula">({wb2.bv??'?'} + {wb2.tc??'?'} + {wb2.rr??'?'}) ÷ {wb2.js??'?'}</span>
+                                    <span className="de-val">{hasNorm
+                                      ? <>{fmtRaw(item.wsjf_score)} <span className="de-arrow">→</span> <strong>{fmtN(item.wsjf_norm)}</strong></>
+                                      : (item.wsjf_score?.toFixed(2) ?? '?')}</span></div>
+                                  <div className="de-row"><span className="de-key">Value/Effort</span><span className="de-formula">{wb2.bv??'?'} ÷ {item.effort_story_points??'?'}</span>
+                                    <span className="de-val">{hasNorm
+                                      ? <>{fmtRaw(item.value_effort_score)} <span className="de-arrow">→</span> <strong>{fmtN(item.ve_norm)}</strong></>
+                                      : (item.value_effort_score?.toFixed(2) ?? '?')}</span></div>
+                                  {hasNorm
+                                    ? <div className="de-row de-row-result"><span className="de-key">Q = média dos 3 normalizados</span><span className="de-formula">({fmtN(item.rice_norm)} · {fmtN(item.wsjf_norm)} · {fmtN(item.ve_norm)}) ÷ 3</span><span className="de-val de-val-strong">{item.quantitative_score_normalized}</span></div>
+                                    : <div className="de-row de-row-result"><span className="de-key">Normalizado (Min-Max)</span><span className="de-formula">→ 0–10</span><span className="de-val de-val-strong">{item.quantitative_score_normalized}</span></div>}
                                 </div>
                               </div>
                               <div className="detail-engine detail-engine-s">
-                                <div className="de-title"><span className="pill pill-s">S</span>40% Motor Semântico</div>
+                                <div className="de-title"><span className="pill pill-s">S</span>{pS}% Motor Semântico</div>
                                 <div className="de-rows">
                                   <div className="de-row"><span className="de-key">Inovação</span><span className="de-formula">avaliação da IA</span><span className="de-val">{item.innovation_score??'?'}/10</span></div>
                                   <div className="de-row"><span className="de-key">Risco Técnico</span><span className="de-formula">avaliação da IA</span><span className="de-val">{item.risk_adjustment_score??'?'}/10</span></div>
@@ -881,7 +951,7 @@ function App() {
                                 </div>
                               </div>
                               <div className="detail-engine detail-engine-e">
-                                <div className="de-title"><span className="pill pill-e">E</span>20% Alinhamento Estratégico</div>
+                                <div className="de-title"><span className="pill pill-e">E</span>{pE}% Alinhamento Estratégico</div>
                                 <div className="de-rows">
                                   <div className="de-row"><span className="de-key">Alinhamento</span><span className="de-formula">cruzamento com contexto</span><span className="de-val">{item.strategic_alignment??'?'}/10</span></div>
                                 </div>
@@ -890,7 +960,7 @@ function App() {
                             <div className="detail-fusion">
                               <span className="detail-label">⚖️ Fusão Híbrida Final</span>
                               <div className="fusion-formula">
-                                Score = <span className="fq">0,4 × {item.quantitative_score_normalized}</span> + <span className="fs">0,4 × {item.semantic_score_normalized}</span> + <span className="fe">0,2 × {item.strategic_alignment}</span> = <strong>{item.final_priority_score}</strong>
+                                Score = <span className="fq">{fw(wQ)} × {item.quantitative_score_normalized}</span> + <span className="fs">{fw(wS)} × {item.semantic_score_normalized}</span> + <span className="fe">{fw(wE)} × {item.strategic_alignment}</span> = <strong>{item.final_priority_score}</strong>
                               </div>
                             </div>
                           </div>
@@ -1207,6 +1277,177 @@ function App() {
     </div>
   );
 
+  // ── DASHBOARD VIEW ─────────────────────────────────────────────────────────
+  const DashboardView = (() => {
+    const d        = dashboard;
+    const dSprints = d?.sprints || [];
+    const avg      = d?.average_velocity;
+    const acc      = d?.accuracy_summary || {};
+    const br       = d?.backlog_remaining || {};
+    const num      = (v) => v == null ? '—' : String(v).replace('.', ',');
+
+    const maxVel      = Math.max(1, ...dSprints.flatMap(s => [s.planned_sp, s.actual_sp]));
+    const accSprints  = dSprints.filter(s => s.team_mape != null || s.ai_mape != null);
+    const maxMape     = Math.max(1, ...accSprints.flatMap(s => [s.team_mape || 0, s.ai_mape || 0]));
+    const deltaSprints = dSprints.filter(s => s.sp_delta_pct != null);
+    const maxDelta    = Math.max(1, ...deltaSprints.map(s => s.sp_delta_pct));
+    const learnings   = dSprints.filter(s => s.ai_learnings);
+    const shortName   = (n) => n.length > 12 ? n.slice(0, 11) + '…' : n;
+
+    // Geometria do gráfico de linha (SVG responsivo via viewBox)
+    const W = 600, H = 215, PADX = 45, PADY = 28;
+    const plotW = W - PADX * 2, plotH = H - PADY * 2 - 22;
+    const px = (i) => deltaSprints.length === 1 ? W / 2 : PADX + i * (plotW / (deltaSprints.length - 1));
+    const py = (v) => PADY + plotH - (v / maxDelta) * plotH;
+
+    const trendDelta = deltaSprints.length >= 2
+      ? deltaSprints[deltaSprints.length - 1].sp_delta_pct - deltaSprints[0].sp_delta_pct
+      : null;
+
+    const accWinner = (acc.team_mape != null && acc.ai_mape != null)
+      ? (acc.team_mape < acc.ai_mape ? 'team' : acc.ai_mape < acc.team_mape ? 'ai' : 'tie')
+      : null;
+
+    return (
+      <div className="view">
+        <div className="view-header">
+          <div><h2 className="view-title">Dashboard</h2>
+            <p className="view-sub">Velocity, acurácia de estimativas e evolução do aprendizado · sprints canceladas ficam fora das métricas</p></div>
+        </div>
+
+        {!d ? <div className="dash-empty">Carregando métricas…</div> : (
+          <div className="dash-grid">
+
+            {/* 1 — Velocity por sprint */}
+            <div className="dash-card">
+              <h3 className="dash-title">📊 Velocity por Sprint</h3>
+              {dSprints.length === 0
+                ? <div className="dash-empty">Nenhuma sprint fechada ainda.<br/>Feche a primeira sprint para ver a velocity aqui.</div>
+                : <>
+                    <div className="dash-legend">
+                      <span className="leg"><i className="leg-dot leg-planned" />SP planejado</span>
+                      <span className="leg"><i className="leg-dot leg-actual" />SP real</span>
+                      <span className="leg"><i className="leg-dash" />velocity média: {num(avg)} SP</span>
+                    </div>
+                    <div className="vel-chart">
+                      <div className="vel-avg-line" style={{ bottom: `${(avg / maxVel) * 100}%` }} />
+                      {dSprints.map(s => (
+                        <div key={s.id} className="vel-group">
+                          <div className="vel-bars">
+                            <div className="vel-bar vel-bar--planned" style={{ height: `${Math.max((s.planned_sp / maxVel) * 100, 2)}%` }}
+                               title={`${s.planned_sp} SP planejados`}><span className="vel-val">{num(s.planned_sp)}</span></div>
+                            <div className="vel-bar vel-bar--actual" style={{ height: `${Math.max((s.actual_sp / maxVel) * 100, 2)}%` }}
+                               title={`${s.actual_sp} SP reais`}><span className="vel-val">{num(s.actual_sp)}</span></div>
+                          </div>
+                          <span className="vel-name" title={s.name}>{shortName(s.name)}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </>}
+            </div>
+
+            {/* 2 — Acurácia Equipe × IA */}
+            <div className="dash-card">
+              <h3 className="dash-title">🎯 Acurácia de Estimativas — Equipe × IA</h3>
+              {accSprints.length === 0
+                ? <div className="dash-empty">Sem dados de horas ainda.<br/>Compare estimativas fechando uma sprint com <strong>horas reais</strong> preenchidas na retrospectiva — e gere as <strong>sugestões da IA</strong> na fase de estimativa.</div>
+                : <>
+                    <div className={`acc-summary ${accWinner ? `acc-summary--${accWinner}` : ''}`}>
+                      {accWinner
+                        ? <>
+                            <span className="acc-vs">👥 {num(acc.team_mape)}% <em>×</em> 🤖 {num(acc.ai_mape)}%</span>
+                            <span className="acc-verdict">
+                              {accWinner === 'team' ? 'A equipe errou menos no acumulado'
+                                : accWinner === 'ai' ? 'A IA errou menos no acumulado' : 'Empate técnico no acumulado'}
+                            </span>
+                          </>
+                        : <span className="acc-verdict">
+                            👥 {num(acc.team_mape)}% de erro médio · 🤖 sem dados da IA para comparar
+                          </span>}
+                      <span className="acc-n">erro percentual médio absoluto (MAPE) · n = {acc.team_n} histórias (equipe) · {acc.ai_n} (IA)</span>
+                    </div>
+                    <div className="vel-chart acc-chart">
+                      {accSprints.map(s => (
+                        <div key={s.id} className="vel-group">
+                          <div className="vel-bars">
+                            {s.team_mape != null &&
+                              <div className="vel-bar vel-bar--team" style={{ height: `${Math.max((s.team_mape / maxMape) * 100, 2)}%` }}
+                                 title={`Equipe: ${s.team_mape}% de erro (n=${s.team_n})`}><span className="vel-val">{num(s.team_mape)}%</span></div>}
+                            {s.ai_mape != null &&
+                              <div className="vel-bar vel-bar--ai" style={{ height: `${Math.max((s.ai_mape / maxMape) * 100, 2)}%` }}
+                                 title={`IA: ${s.ai_mape}% de erro (n=${s.ai_n})`}><span className="vel-val">{num(s.ai_mape)}%</span></div>}
+                          </div>
+                          <span className="vel-name" title={s.name}>{shortName(s.name)}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </>}
+            </div>
+
+            {/* 3 — Evolução do aprendizado */}
+            <div className="dash-card dash-card--wide">
+              <h3 className="dash-title">🧠 Evolução do Aprendizado — Delta Planejado × Real (SP)</h3>
+              {deltaSprints.length === 0
+                ? <div className="dash-empty">O delta planejado × real aparece após fechar sprints com <strong>esforço real</strong> registrado na retrospectiva.</div>
+                : <>
+                    {trendDelta != null && (
+                      <div className={`trend-badge ${trendDelta < 0 ? 'trend-badge--good' : trendDelta > 0 ? 'trend-badge--bad' : ''}`}>
+                        {trendDelta < 0
+                          ? <>↘ O erro médio caiu de {num(deltaSprints[0].sp_delta_pct)}% para {num(deltaSprints[deltaSprints.length - 1].sp_delta_pct)}% — as diretrizes de calibragem estão surtindo efeito.</>
+                          : trendDelta > 0
+                            ? <>↗ O erro médio subiu de {num(deltaSprints[0].sp_delta_pct)}% para {num(deltaSprints[deltaSprints.length - 1].sp_delta_pct)}% — revise as diretrizes de calibragem.</>
+                            : <>→ Erro médio estável em {num(deltaSprints[0].sp_delta_pct)}%.</>}
+                      </div>
+                    )}
+                    <svg className="delta-svg" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="xMidYMid meet">
+                      <line className="delta-axis" x1={PADX - 8} y1={PADY + plotH} x2={W - PADX + 8} y2={PADY + plotH} />
+                      {deltaSprints.length > 1 && (
+                        <polyline className="delta-line"
+                          points={deltaSprints.map((s, i) => `${px(i)},${py(s.sp_delta_pct)}`).join(' ')} />
+                      )}
+                      {deltaSprints.map((s, i) => (
+                        <g key={s.id}>
+                          <circle className="delta-dot" cx={px(i)} cy={py(s.sp_delta_pct)} r="5" />
+                          <text className="delta-val" x={px(i)} y={py(s.sp_delta_pct) - 12} textAnchor="middle">{num(s.sp_delta_pct)}%</text>
+                          <text className="delta-name" x={px(i)} y={PADY + plotH + 16} textAnchor="middle">{shortName(s.name)}</text>
+                        </g>
+                      ))}
+                    </svg>
+                    {learnings.length > 0 && (
+                      <div className="learn-list">
+                        {learnings.map(s => (
+                          <div key={s.id} className="learn-item">
+                            <span className="learn-sprint">🧠 {s.name}</span>
+                            <p className="learn-text">{s.ai_learnings}</p>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </>}
+            </div>
+
+            {/* 4 — Projeção de conclusão */}
+            <div className="dash-card dash-card--wide">
+              <h3 className="dash-title">🔮 Projeção de Conclusão do Backlog</h3>
+              {!avg
+                ? <div className="dash-empty">Sem velocity ainda — feche a primeira sprint para habilitar a projeção.</div>
+                : (br.total_sp || 0) <= 0
+                  ? <div className="dash-empty">Nenhum rascunho de priorização pendente — todo o backlog priorizado já foi promovido a sprint (ou ainda não há priorizações salvas).</div>
+                  : <div className="proj-row">
+                      <div className="proj-big">≈ {Math.ceil(br.total_sp / avg)} {Math.ceil(br.total_sp / avg) === 1 ? 'sprint' : 'sprints'}</div>
+                      <div className="proj-detail">
+                        para concluir o backlog atual: <strong>{num(br.total_sp)} SP</strong> em {br.draft_count} {br.draft_count === 1 ? 'rascunho' : 'rascunhos'} ({br.items} histórias)
+                        ÷ velocity média de <strong>{num(avg)} SP</strong> por sprint
+                      </div>
+                    </div>}
+            </div>
+
+          </div>
+        )}
+      </div>
+    );
+  })();
+
   // ── HISTORY VIEW ───────────────────────────────────────────────────────────
   const HistoryView = (
     <div className="view">
@@ -1243,6 +1484,26 @@ function App() {
           <button className="btn-primary" style={{ marginTop:'.75rem' }} onClick={handleSaveContext} disabled={contextSaving}>
             {contextSaving ? '✓ Salvo!' : '💾 Salvar Contexto'}
           </button>
+
+          <div className="weights-panel">
+            <h3 className="section-title">Pesos da Fusão</h3>
+            <p className="ctx-desc">Importância de cada motor na fórmula <code>Score = Q×w₁ + S×w₂ + E×w₃</code>. Ao mover um slider, o restante é redistribuído proporcionalmente — a soma é sempre 100%.</p>
+            {[['q', 'Quantitativo', 'pill-q'], ['s', 'Semântico', 'pill-s'], ['e', 'Estratégico', 'pill-e']].map(([k, label, pill]) => (
+              <div key={k} className="weight-row">
+                <span className={`pill ${pill} weight-pill`}>{label}</span>
+                <input type="range" className="weight-slider" min="0" max="100" step="1"
+                  value={weights[k]} onChange={e => handleWeightChange(k, +e.target.value)} />
+                <span className="weight-pct">{weights[k]}%</span>
+              </div>
+            ))}
+            <p className="weights-warn">⚠️ Os novos pesos valem a partir da <strong>próxima priorização</strong> — resultados e sprints já existentes não são recalculados.</p>
+            <div className="weights-actions">
+              <button className="btn-outline" onClick={() => setWeights({ q: 40, s: 40, e: 20 })}>↩ Restaurar padrão (40/40/20)</button>
+              <button className="btn-primary" onClick={handleSaveWeights} disabled={weightsSaving}>
+                {weightsSaving ? '✓ Salvo!' : '💾 Salvar Pesos'}
+              </button>
+            </div>
+          </div>
         </div>
       </div>
       {showResetModal && (
@@ -1266,18 +1527,19 @@ function App() {
         <p className="view-sub">Hybrid AI-based Prioritization Model · Arquitetura e fundamentação acadêmica</p>
       </div></div>
       <div className="meth-formula">
-        <p className="mf-label">FÓRMULA DE PRIORIZAÇÃO FINAL</p>
+        <p className="mf-label">FÓRMULA DE PRIORIZAÇÃO FINAL — PESOS PADRÃO 40/40/20, CONFIGURÁVEIS NA ABA HISTÓRICO</p>
         <div className="mf-eq">Score = <span className="mf-q">0,4 × Q</span> + <span className="mf-s">0,4 × S</span> + <span className="mf-e">0,2 × E</span></div>
         <div className="mf-legend">
           <span className="mf-q">Q = Motor Quantitativo (0–10, normalizado Min-Max)</span>
           <span className="mf-s">S = Motor Semântico · média(Inovação, Risco, Valor) via Ollama</span>
           <span className="mf-e">E = Alinhamento Estratégico (0–10)</span>
         </div>
+        <p className="mf-note">Os percentuais 40/40/20 são o padrão inicial — cada organização pode recalibrar os pesos na aba Histórico; cada priorização registra e exibe os pesos com que foi executada.</p>
       </div>
       <div className="meth-grid">
         {[
-          { cls:'q', pct:'40%', title:'Motor Quantitativo', desc:'Média de três frameworks ágeis reconhecidos, normalizados para 0–10 via Min-Max antes da fusão.',
-            blocks:[['RICE','(Reach × Impact × Confidence) ÷ Effort'],['WSJF','(Business Value + Time Criticality + Risk Reduction) ÷ Job Size'],['Value / Effort','Business Value ÷ Story Points'],['Normalização Min-Max','(x − min) ÷ (max − min) × 10  |  Necessária: RICE gera milhares, WSJF gera decimais',true]] },
+          { cls:'q', pct:'40%', title:'Motor Quantitativo', desc:'Três frameworks ágeis reconhecidos — cada um normalizado SEPARADAMENTE para 0–10 (Min-Max sobre o backlog) e só então tirada a média: Q = média(RICEₙ, WSJFₙ, V/Eₙ).',
+            blocks:[['RICE','(Reach × Impact × Confidence) ÷ Effort'],['WSJF','(Business Value + Time Criticality + Risk Reduction) ÷ Job Size'],['Value / Effort','Business Value ÷ Story Points'],['Normalização por indicador','(x − min) ÷ (max − min) × 10, aplicada a cada framework antes da média  |  Sem isso o RICE (milhões) dominaria WSJF e Value/Effort (unidades) e os dois últimos não influenciariam o resultado',true]] },
           { cls:'s', pct:'40%', title:'Motor Semântico (IA)', desc:'O Ollama analisa a descrição qualitativa de cada feature e extrai três dimensões de 0 a 10.',
             blocks:[['Innovation Score','Nível de inovação e diferenciação'],['Risk Adjustment Score','Risco técnico percebido (10 = altíssimo)'],['Semantic Value Score','Valor de negócio inferido da descrição'],['Data Imputation','Se métricas forem omitidas pelo PO, a IA infere valores realistas com base na descrição',true]] },
           { cls:'e', pct:'20%', title:'Alinhamento Estratégico', desc:'O Ollama pontua o quanto cada feature está alinhada com as diretrizes da organização.',
@@ -1337,6 +1599,7 @@ function App() {
       <main className="main-content">
         {activeTab === 'planning'    && PlanningView}
         {activeTab === 'sprints'     && SprintsView}
+        {activeTab === 'dashboard'   && DashboardView}
         {activeTab === 'history'     && HistoryView}
         {activeTab === 'methodology' && MethodologyView}
       </main>

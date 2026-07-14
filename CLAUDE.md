@@ -1,7 +1,7 @@
 # HAPM — Hybrid AI-based Prioritization Model
 
 Ferramenta de priorização inteligente de backlog ágil. TCC de Sistemas de Informação (UniAcademia).
-Combina 3 motores: Quantitativo (RICE + WSJF + Valor/Esforço, normalização Min-Max), Semântico (LLM local via Ollama) e Alinhamento Estratégico, fundidos em `Score = 0.4*Q + 0.4*S + 0.2*E`. Possui ciclo de aprendizado contínuo: retrospectiva gera diretriz de calibragem persistida e reinjetada nas próximas priorizações.
+Combina 3 motores: Quantitativo (RICE + WSJF + Valor/Esforço, normalização Min-Max), Semântico (LLM local via Ollama) e Alinhamento Estratégico, fundidos em `Score = w1*Q + w2*S + w3*E` (padrão 40/40/20, pesos configuráveis na UI). Possui ciclo de aprendizado contínuo: retrospectiva gera diretriz de calibragem persistida e reinjetada nas próximas priorizações.
 
 ## Stack
 - **Backend:** FastAPI (Python), SQLite + SQLAlchemy, httpx async para Ollama (llama3, `http://localhost:11434`, formato JSON forçado)
@@ -17,7 +17,8 @@ Combina 3 motores: Quantitativo (RICE + WSJF + Valor/Esforço, normalização Mi
 - `main.py` — todos os endpoints (health, strategic-context GET/PUT, template xlsx, db/reset, upload-and-prioritize com SSE, sprints CRUD, retrospective com SSE)
 - `engine/quantitative.py` — RICE/WSJF/ValorEsforço; usa helper `_f()` para coerção segura de tipos (Ollama às vezes retorna números como string — NUNCA remover)
 - `engine/semantic.py` — análise semântica + Data Imputation via Ollama; cache em memória por título+descrição
-- `engine/fusion.py` — normalização Min-Max e fusão 40/40/20; gera `fusion_breakdown`
+- `engine/fusion.py` — normalização Min-Max **por indicador** (`rice_norm`/`wsjf_norm`/`ve_norm` 0–10 sobre o backlog; `Q = média dos três normalizados`) e fusão com pesos configuráveis (padrão 40/40/20); gera `fusion_breakdown`. NUNCA voltar à média bruta dos scores: o RICE (milhões) domina WSJF/Value-Effort (unidades) e anula os outros dois frameworks
+- Pesos persistidos em `data/weights.json` (mesmo padrão do contexto estratégico): `GET/PUT /weights` (validação: cada peso 0–1, soma 1.0 ± 0.001; arquivo ausente/corrompido cai no padrão). O upload lê `load_weights()` e o resultado carrega `weight_configuration` — o frontend exibe os pesos REAIS da priorização executada, nunca hardcoded
 - `engine/retrospective.py` — Scrum Master IA: perguntas reflexivas + diretriz de calibragem
 - `engine/context_injector.py` — concatena contexto estratégico + TODAS as diretrizes de sprints fechadas
 - `utils/data_parser.py` — parser do xlsx com mapa de sinônimos de colunas; SEM heurísticas de detecção de linha (já causou bug com falso positivo)
@@ -27,7 +28,8 @@ Combina 3 motores: Quantitativo (RICE + WSJF + Valor/Esforço, normalização Mi
 - Retro (`POST /sprints/{id}/retrospective`) recebe `{feedback: [...], ended_at?: "YYYY-MM-DD"}` (data retroativa opcional). `POST /sprints/{id}/cancel` cancela sem retro/aprendizado; canceladas ficam fora da velocity e o bloqueio 409 considera só `active`.
 
 ## Estrutura do frontend
-- `src/App.jsx` — app inteiro em um arquivo, 4 abas: Planning, Sprints, Histórico, Metodologia
+- `src/App.jsx` — app inteiro em um arquivo, 5 abas: Planning, Sprints, Dashboard, Histórico, Metodologia
+- Dashboard consome `GET /dashboard` (uma chamada consolidada): velocity planejado×real por sprint fechada, MAPE de horas equipe×IA (base = horas reais), delta SP planejado×real por sprint (base = planejado, convenção da retro) e projeção `SP dos drafts não promovidos ÷ velocity média`. Gráficos leves em CSS/SVG inline (sem lib externa); todo bloco tem empty state orientando qual dado falta
 - `FeatureCard` é componente `memo()` FORA do App (mover para dentro causa perda de foco ao digitar — bug já resolvido, não regredir)
 - Chaves de estado por `priority_rank`, NUNCA por índice de array
 - SSE consumido com `fetch` + `ReadableStream` (não EventSource, pois é POST)
@@ -47,5 +49,5 @@ Combina 3 motores: Quantitativo (RICE + WSJF + Valor/Esforço, normalização Mi
 ## Roadmap atual (ordem de implementação)
 1. ✅ **Seleção de subconjunto para sprint** (implementado): checkboxes no ranking priorizado + indicador de capacidade (soma SP selecionados vs velocity média via `GET /sprints/velocity`). O frontend envia apenas os itens selecionados; `POST /sprints/create` rejeita backlog vazio (400). Estado `sprintBacklog` guarda o subconjunto da sprint ativa (retro usa ele, não `results.backlog`).
 2. ✅ **Planning Poker (completo)**: fase `estimating` entre criação e execução — setup de 2 a 8 votantes locais, votos ocultos ("✓ votou") até todos votarem, mediana consolidada editável, divergência (maior/menor ≥ 3×) destacada com opção de nova rodada. `PUT /sprints/{id}/estimates` persiste `estimated_hours_team` e seta `Sprint.estimated_at` (lista vazia = pulada, também seta). Retro grava `actual_hours` opcional e compara 👥 equipe × 🤖 IA × real. Sugestão da IA: `POST /sprints/{id}/suggest-estimates` (SSE, `engine/estimation.py`) usa histórico de features de sprints `closed` com `actual_hours`; sem histórico não chama Ollama. **Anti-ancoragem**: a sugestão fica oculta ("🤖 pronta") até a revelação dos votos da história — nunca exibir antes, invalida a comparação metodológica. Persiste `suggested_hours_ai` por história (justificativa/similares vivem só na sessão React).
-3. **Pesos configuráveis na UI**: sliders 40/40/20 na aba Histórico, validação soma=100%, persistir em tabela de config ou arquivo.
-4. **Dashboard de velocity e previsão**: velocity por sprint, erro de estimativa por categoria, projeção de término do backlog.
+3. ✅ **Pesos configuráveis na UI** (implementado): seção "Pesos da Fusão" na aba Histórico — 3 sliders com redistribuição proporcional (soma sempre 100%, estado em percentuais inteiros), botão restaurar padrão, aviso de que valem a partir da próxima priorização. Persistência em `data/weights.json` via `PUT /weights`.
+4. ✅ **Dashboard de velocity e previsão** (implementado): aba 📈 Dashboard com 4 blocos — velocity por sprint (barras planejado×real + linha da média), acurácia equipe×IA (MAPE por sprint + card "quem errou menos" no acumulado), evolução do aprendizado (linha do delta SP por sprint + diretrizes de calibragem listadas) e projeção de conclusão do backlog em rascunho.

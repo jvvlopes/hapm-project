@@ -803,6 +803,120 @@ body.dark .sc-cancelled { color: var(--danger); }
 .modal-box p  { font-size: .9rem; color: var(--text-2); margin-bottom: 1.5rem; line-height: 1.6; }
 .modal-actions { display: flex; gap: .75rem; justify-content: flex-end; }
 
+.de-arrow { color: var(--text-3); padding: 0 2px; }
+
+/* PESOS DA FUSÃO ─────────────────────────────────────────────────────────── */
+.weights-panel {
+  margin-top: 2rem; padding-top: 1.5rem;
+  border-top: 1px solid var(--border);
+  display: flex; flex-direction: column; gap: .75rem;
+}
+.weights-panel .ctx-desc { margin-bottom: .25rem; }
+.weight-row { display: flex; align-items: center; gap: .75rem; }
+.weight-pill { width: 110px; text-align: center; flex-shrink: 0; }
+.weight-slider {
+  flex: 1; height: 6px; cursor: pointer;
+  accent-color: var(--primary);
+}
+.weight-pct {
+  width: 48px; text-align: right; flex-shrink: 0;
+  font-size: .95rem; font-weight: 800; color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.weights-warn { font-size: .8rem; color: var(--warning); font-weight: 600; line-height: 1.5; }
+.weights-actions { display: flex; justify-content: space-between; gap: .75rem; flex-wrap: wrap; }
+
+/* DASHBOARD ──────────────────────────────────────────────────────────────── */
+.dash-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 1.25rem; }
+@media (max-width: 900px) { .dash-grid { grid-template-columns: 1fr; } }
+.dash-card {
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: var(--radius-lg); padding: 1.25rem;
+  display: flex; flex-direction: column; gap: 1rem;
+}
+.dash-card--wide { grid-column: 1 / -1; }
+.dash-title { font-size: .95rem; font-weight: 800; }
+.dash-empty {
+  padding: 2rem 1rem; text-align: center;
+  font-size: .875rem; color: var(--text-3); line-height: 1.6;
+  border: 1px dashed var(--border); border-radius: var(--radius-md);
+}
+
+.dash-legend { display: flex; gap: 1.25rem; flex-wrap: wrap; font-size: .78rem; color: var(--text-2); }
+.leg { display: flex; align-items: center; gap: 6px; }
+.leg-dot { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
+.leg-planned { background: var(--primary); }
+.leg-actual  { background: var(--success); }
+.leg-dash {
+  width: 18px; height: 0; display: inline-block;
+  border-top: 2px dashed var(--warning);
+}
+
+.vel-chart {
+  position: relative; height: 190px;
+  display: flex; align-items: flex-end; justify-content: space-around;
+  gap: .75rem; padding: 24px 4px 0;
+  border-bottom: 1px solid var(--border);
+  overflow-x: auto;
+}
+.vel-avg-line {
+  position: absolute; left: 0; right: 0; height: 0;
+  border-top: 2px dashed var(--warning); z-index: 1;
+  pointer-events: none;
+}
+.vel-group { display: flex; flex-direction: column; align-items: center; gap: 6px; height: 100%; min-width: 64px; }
+.vel-bars { display: flex; align-items: flex-end; gap: 4px; flex: 1; }
+.vel-bar { width: 26px; border-radius: 4px 4px 0 0; position: relative; min-height: 3px; }
+.vel-bar--planned { background: var(--primary); }
+.vel-bar--actual  { background: var(--success); }
+.vel-bar--team    { background: var(--primary); }
+.vel-bar--ai      { background: #7c3aed; }
+body.dark .vel-bar--ai { background: #a78bfa; }
+.vel-val {
+  position: absolute; top: -18px; left: 50%; transform: translateX(-50%);
+  font-size: .68rem; font-weight: 700; color: var(--text-2); white-space: nowrap;
+}
+.vel-name { font-size: .72rem; color: var(--text-3); white-space: nowrap; }
+
+.acc-summary {
+  display: flex; flex-direction: column; gap: 4px;
+  background: var(--surface-2); border: 1px solid var(--border);
+  border-radius: var(--radius-md); padding: .9rem 1.1rem;
+}
+.acc-summary--team { border-color: var(--primary); }
+.acc-summary--ai   { border-color: #7c3aed; }
+.acc-vs { font-size: 1.25rem; font-weight: 800; color: var(--text); }
+.acc-vs em { font-style: normal; color: var(--text-3); padding: 0 .4rem; }
+.acc-verdict { font-size: .85rem; font-weight: 700; color: var(--text-2); }
+.acc-n { font-size: .74rem; color: var(--text-3); }
+
+.trend-badge {
+  font-size: .85rem; font-weight: 700; line-height: 1.5;
+  padding: .7rem 1rem; border-radius: var(--radius-md);
+  background: var(--surface-2); border: 1px solid var(--border); color: var(--text-2);
+}
+.trend-badge--good { color: var(--success); border-color: rgba(16,185,129,.4); background: rgba(16,185,129,.07); }
+.trend-badge--bad  { color: var(--warning); border-color: rgba(245,158,11,.4);  background: rgba(245,158,11,.07); }
+
+.delta-svg { width: 100%; height: auto; }
+.delta-axis { stroke: var(--border); stroke-width: 1; }
+.delta-line { fill: none; stroke: var(--primary); stroke-width: 2.5; stroke-linejoin: round; }
+.delta-dot  { fill: var(--primary); stroke: var(--surface); stroke-width: 2; }
+.delta-val  { font-size: 12px; font-weight: 700; fill: var(--text-2); }
+.delta-name { font-size: 11px; fill: var(--text-3); }
+
+.learn-list { display: flex; flex-direction: column; gap: .6rem; }
+.learn-item {
+  background: var(--surface-2); border: 1px solid var(--border);
+  border-radius: var(--radius-md); padding: .75rem 1rem;
+}
+.learn-sprint { font-size: .74rem; font-weight: 800; color: var(--text-3); letter-spacing: .04em; }
+.learn-text { font-size: .84rem; color: var(--text-2); line-height: 1.5; margin-top: 4px; }
+
+.proj-row { display: flex; align-items: center; gap: 1.5rem; flex-wrap: wrap; }
+.proj-big { font-size: 2.2rem; font-weight: 800; color: var(--primary); white-space: nowrap; }
+.proj-detail { font-size: .9rem; color: var(--text-2); line-height: 1.6; max-width: 560px; }
+
 /* 12. METODOLOGIA ────────────────────────────────────────────────────────── */
 .meth-formula {
   background: var(--surface);
@@ -816,6 +930,7 @@ body.dark .sc-cancelled { color: var(--danger); }
 body.dark .mf-q { color: #60a5fa; } body.dark .mf-s { color: #a78bfa; } body.dark .mf-e { color: var(--success); }
 .mf-legend { display: flex; gap: 1.5rem; justify-content: center; flex-wrap: wrap; }
 .mf-legend span { font-size: .82rem; font-weight: 500; }
+.mf-note { font-size: .8rem; color: var(--text-3); margin-top: .9rem; line-height: 1.5; }
 
 .meth-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1.25rem; }
 @media (max-width: 960px) { .meth-grid { grid-template-columns: 1fr; } }

@@ -22,6 +22,32 @@ from utils.logger import get_logger
 init_db()
 logger = get_logger("API_Main")
 STRATEGIC_CONTEXT_PATH = os.path.join(os.path.dirname(__file__), "data", "strategic_context.txt")
+WEIGHTS_PATH           = os.path.join(os.path.dirname(__file__), "data", "weights.json")
+DEFAULT_WEIGHTS        = {"quantitative_weight": 0.4, "semantic_weight": 0.4, "strategic_weight": 0.2}
+
+
+def _valid_weights(w: dict) -> bool:
+    try:
+        vals = [float(w[k]) for k in DEFAULT_WEIGHTS]
+    except (KeyError, TypeError, ValueError):
+        return False
+    return all(0.0 <= v <= 1.0 for v in vals) and abs(sum(vals) - 1.0) <= 1e-3
+
+
+def load_weights() -> dict:
+    """Lê os pesos persistidos; qualquer problema (ausente/corrompido/inválido) cai no padrão 40/40/20."""
+    try:
+        with open(WEIGHTS_PATH, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        w = {k: round(float(data[k]), 4) for k in DEFAULT_WEIGHTS}
+        if _valid_weights(w):
+            return w
+        logger.warning("weights.json inválido — usando pesos padrão 40/40/20.")
+    except FileNotFoundError:
+        pass
+    except Exception as e:
+        logger.warning(f"Falha ao ler weights.json ({e}) — usando pesos padrão 40/40/20.")
+    return dict(DEFAULT_WEIGHTS)
 
 app = FastAPI(title="HAPM API — Continuous Learning", version="3.1.0")
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
@@ -56,6 +82,11 @@ class CreateSprintRequest(BaseModel):
 
 class PrioritizationRename(BaseModel):
     name: str
+
+class WeightsUpdate(BaseModel):
+    quantitative_weight: float
+    semantic_weight:     float
+    strategic_weight:    float
 
 # ─── DB Dependency ────────────────────────────────────────────────────────────
 
@@ -100,6 +131,25 @@ async def update_strategic_context_api(body: ContextUpdate):
         f.write(body.content)
     logger.info(f"Contexto estratégico atualizado ({len(body.content)} chars).")
     return {"message": "Contexto atualizado.", "chars": len(body.content)}
+
+
+@app.get("/weights", tags=["Configuração"])
+async def get_weights():
+    return load_weights()
+
+
+@app.put("/weights", tags=["Configuração"])
+async def update_weights(body: WeightsUpdate):
+    w = {"quantitative_weight": round(body.quantitative_weight, 4),
+         "semantic_weight":     round(body.semantic_weight, 4),
+         "strategic_weight":    round(body.strategic_weight, 4)}
+    if not _valid_weights(w):
+        raise HTTPException(400, "Pesos inválidos: cada peso deve estar entre 0 e 1 e a soma dos três deve ser 1.0.")
+    os.makedirs(os.path.dirname(WEIGHTS_PATH), exist_ok=True)
+    with open(WEIGHTS_PATH, "w", encoding="utf-8") as f:
+        json.dump(w, f, indent=2)
+    logger.info(f"Pesos da fusão atualizados: {w}")
+    return {"message": "Pesos atualizados. Valem a partir da próxima priorização.", **w}
 
 # ─── Template Excel ───────────────────────────────────────────────────────────
 
@@ -163,7 +213,7 @@ async def upload_file(file: UploadFile = File(...)):
     backlog_items = excel_to_canonical_json(file.file)
 
     async def event_stream():
-        system_data = {"weight_configuration": {"quantitative_weight":0.4,"semantic_weight":0.4,"strategic_weight":0.2}, "backlog": backlog_items}
+        system_data = {"weight_configuration": load_weights(), "backlog": backlog_items}
         total = len(backlog_items)
         def emit(d): return f"data: {json.dumps(d, ensure_ascii=False)}\n\n"
         yield emit({"type": "start", "total": total})
@@ -185,7 +235,8 @@ async def upload_file(file: UploadFile = File(...)):
                         "justification":item["ai_justification"],"imputed":imputed_list})
         yield emit({"type":"step","message":"Calculando RICE, WSJF e Value/Effort (motor quantitativo)…"})
         system_data["backlog"] = process_quantitative(system_data["backlog"])
-        yield emit({"type":"step","message":"Aplicando fusão híbrida 40/40/20 com normalização Min-Max…"})
+        w = system_data["weight_configuration"]
+        yield emit({"type":"step","message":f"Aplicando fusão híbrida {round(w['quantitative_weight']*100)}/{round(w['semantic_weight']*100)}/{round(w['strategic_weight']*100)} com normalização Min-Max…"})
         result = fuse_scores(system_data)
 
         # Persiste automaticamente como rascunho — a priorização não se perde em reload nem fica presa a uma sprint
@@ -204,6 +255,77 @@ async def upload_file(file: UploadFile = File(...)):
 
     return StreamingResponse(event_stream(), media_type="text/event-stream",
                              headers={"Cache-Control":"no-cache","X-Accel-Buffering":"no"})
+
+# ─── Dashboard ────────────────────────────────────────────────────────────────
+
+def _mean_abs_pct(pairs) -> Optional[float]:
+    """Erro percentual médio absoluto: pares (valor, base) → média de |valor-base|/base*100."""
+    errs = [abs(v - b) / b * 100 for v, b in pairs if b]
+    return round(sum(errs) / len(errs), 1) if errs else None
+
+
+@app.get("/dashboard", tags=["Dashboard"])
+async def get_dashboard(db: Session = Depends(get_db)):
+    """Consolida em uma chamada: velocity por sprint, acurácia equipe × IA (MAPE de horas),
+    evolução do delta planejado×real (SP) e projeção de conclusão do backlog em rascunho."""
+    closed = db.query(Sprint).filter(Sprint.status == "closed").order_by(Sprint.id).all()
+
+    sprints_out, all_team_pairs, all_ai_pairs = [], [], []
+    for s in closed:
+        feats = s.features
+        planned_sp = round(sum(f.estimated_effort or 0 for f in feats), 1)
+        actual_sp  = round(sum(f.actual_effort or 0 for f in feats), 1)
+
+        # MAPE de horas (base = horas reais); só histórias com os valores necessários
+        team_pairs = [(f.estimated_hours_team, f.actual_hours) for f in feats
+                      if f.actual_hours and f.estimated_hours_team is not None]
+        ai_pairs   = [(f.suggested_hours_ai, f.actual_hours) for f in feats
+                      if f.actual_hours and f.suggested_hours_ai is not None]
+        all_team_pairs += team_pairs
+        all_ai_pairs   += ai_pairs
+
+        # Delta planejado×real em SP (base = planejado, convenção da retro)
+        delta_pairs = [(f.actual_effort, f.estimated_effort) for f in feats
+                       if f.estimated_effort and f.actual_effort is not None]
+
+        sprints_out.append({
+            "id": s.id, "name": s.name,
+            "ended_at": s.ended_at.isoformat() if s.ended_at else None,
+            "planned_sp": planned_sp, "actual_sp": actual_sp,
+            "team_mape": _mean_abs_pct(team_pairs), "team_n": len(team_pairs),
+            "ai_mape":   _mean_abs_pct(ai_pairs),   "ai_n":   len(ai_pairs),
+            "sp_delta_pct": _mean_abs_pct(delta_pairs), "sp_delta_n": len(delta_pairs),
+            "ai_learnings": s.ai_learnings,
+        })
+
+    avg_velocity = round(sum(x["planned_sp"] for x in sprints_out) / len(sprints_out), 1) if sprints_out else None
+
+    # Backlog restante: soma de SP dos drafts não promovidos
+    drafts = db.query(Prioritization).filter(Prioritization.status == "draft").all()
+    remaining_sp, remaining_items = 0.0, 0
+    for p in drafts:
+        try:
+            backlog = json.loads(p.result_json).get("backlog", [])
+        except (json.JSONDecodeError, TypeError):
+            continue
+        for item in backlog:
+            remaining_items += 1
+            try:
+                remaining_sp += float(item.get("effort_story_points") or 0)
+            except (TypeError, ValueError):
+                pass
+    remaining_sp = round(remaining_sp, 1)
+
+    projected = round(remaining_sp / avg_velocity, 1) if avg_velocity and remaining_sp > 0 else None
+
+    return {
+        "sprints": sprints_out,
+        "average_velocity": avg_velocity,
+        "accuracy_summary": {"team_mape": _mean_abs_pct(all_team_pairs), "team_n": len(all_team_pairs),
+                             "ai_mape":   _mean_abs_pct(all_ai_pairs),   "ai_n":   len(all_ai_pairs)},
+        "backlog_remaining": {"draft_count": len(drafts), "items": remaining_items, "total_sp": remaining_sp},
+        "projected_sprints": projected,
+    }
 
 # ─── Priorizações salvas (drafts) ─────────────────────────────────────────────
 

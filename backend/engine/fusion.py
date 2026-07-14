@@ -11,12 +11,21 @@ def fuse_scores(data: dict) -> dict:
     backlog = data.get("backlog", [])
     if not backlog: return data
 
-    raw_quants = [item.get("_raw_quant", 0) for item in backlog]
-    min_q, max_q = min(raw_quants), max(raw_quants)
+    # Cada indicador é normalizado SEPARADAMENTE (Min-Max 0–10) sobre o backlog antes da média:
+    # RICE gera milhões, WSJF/Value-Effort geram unidades — média bruta seria ~100% RICE.
+    rice_vals = [item.get("rice_score", 0) for item in backlog]
+    wsjf_vals = [item.get("wsjf_score", 0) for item in backlog]
+    ve_vals   = [item.get("value_effort_score", 0) for item in backlog]
+    rice_min, rice_max = min(rice_vals), max(rice_vals)
+    wsjf_min, wsjf_max = min(wsjf_vals), max(wsjf_vals)
+    ve_min,   ve_max   = min(ve_vals),   max(ve_vals)
 
     for item in backlog:
-        item["quantitative_score_normalized"] = round(normalize(item.get("_raw_quant", 0), min_q, max_q) * 10, 2)
-        
+        item["rice_norm"] = round(normalize(item.get("rice_score", 0), rice_min, rice_max) * 10, 2)
+        item["wsjf_norm"] = round(normalize(item.get("wsjf_score", 0), wsjf_min, wsjf_max) * 10, 2)
+        item["ve_norm"]   = round(normalize(item.get("value_effort_score", 0), ve_min, ve_max) * 10, 2)
+        item["quantitative_score_normalized"] = round((item["rice_norm"] + item["wsjf_norm"] + item["ve_norm"]) / 3, 2)
+
         sem_val = item.get("semantic_value_score", 5)
         inn_val = item.get("innovation_score", 5)
         risk_val = item.get("risk_adjustment_score", 5)

@@ -44,6 +44,8 @@ def process_quantitative(backlog: list) -> list:
         sp = _f(item.get("effort_story_points", 1)) or 1.0
         item["value_effort_score"] = bv / sp
 
-        item["_raw_quant"] = (item["rice_score"] + item["wsjf_score"] + item["value_effort_score"]) / 3
+        # A normalização por indicador (e o Q = média dos normalizados) acontece em fusion.py,
+        # pois o Min-Max depende do backlog inteiro. Média BRUTA aqui seria dominada pelo RICE
+        # (milhões) contra WSJF/Value-Effort (unidades) — falha metodológica já corrigida.
 
     return backlog

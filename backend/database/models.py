@@ -16,6 +16,16 @@ class Sprint(Base):
     ended_at     = Column(DateTime, nullable=True)
     features     = relationship("Feature", back_populates="sprint")
 
+class Prioritization(Base):
+    __tablename__ = "prioritizations"
+    id          = Column(Integer, primary_key=True, index=True)
+    name        = Column(String, default="Nova Priorização")
+    filename    = Column(String, nullable=True)
+    result_json = Column(Text)                           # resultado completo da fusão (backlog + scores + breakdowns)
+    status      = Column(String, default="draft")        # draft | promoted
+    sprint_id   = Column(Integer, ForeignKey("sprints.id"), nullable=True)
+    created_at  = Column(DateTime, default=datetime.utcnow)
+
 class Feature(Base):
     __tablename__ = "features"
     id                    = Column(Integer, primary_key=True, index=True)
@@ -25,6 +35,7 @@ class Feature(Base):
     estimated_effort      = Column(Float)
     actual_effort         = Column(Float, nullable=True)
     estimated_hours_team  = Column(Float, nullable=True)   # mediana da votação (Planning Poker)
+    suggested_hours_ai    = Column(Float, nullable=True)   # sugestão do Ollama via histórias similares do histórico
     actual_hours          = Column(Float, nullable=True)
     team_feedback         = Column(Text, nullable=True)
     final_priority_score  = Column(Float, nullable=True)

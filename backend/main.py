@@ -9,13 +9,14 @@ from pydantic import BaseModel
 from typing import Optional, List
 from datetime import datetime
 
-from database.models import init_db, SessionLocal, Sprint, Feature
+from database.models import init_db, SessionLocal, Sprint, Feature, Prioritization
 from utils.data_parser import excel_to_canonical_json
 from utils.ollama_client import health_check as ollama_health_check
 from engine.quantitative import process_quantitative
 from engine.semantic import evaluate_semantics
 from engine.fusion import fuse_scores
 from engine.retrospective import analyze_sprint_retro
+from engine.estimation import suggest_hours
 from utils.logger import get_logger
 
 init_db()
@@ -51,6 +52,10 @@ class CreateSprintRequest(BaseModel):
     sprint_name:          Optional[str]  = None
     backlog:              list
     weight_configuration: Optional[dict] = None
+    prioritization_id:    Optional[int]  = None
+
+class PrioritizationRename(BaseModel):
+    name: str
 
 # ─── DB Dependency ────────────────────────────────────────────────────────────
 
@@ -182,10 +187,73 @@ async def upload_file(file: UploadFile = File(...)):
         system_data["backlog"] = process_quantitative(system_data["backlog"])
         yield emit({"type":"step","message":"Aplicando fusão híbrida 40/40/20 com normalização Min-Max…"})
         result = fuse_scores(system_data)
-        yield emit({"type":"complete","result":result})
+
+        # Persiste automaticamente como rascunho — a priorização não se perde em reload nem fica presa a uma sprint
+        prio_db = SessionLocal()
+        try:
+            default_name = os.path.splitext(file.filename or "")[0].strip() or "Nova Priorização"
+            prio = Prioritization(name=default_name, filename=file.filename,
+                                  result_json=json.dumps(result, ensure_ascii=False), status="draft")
+            prio_db.add(prio); prio_db.commit(); prio_db.refresh(prio)
+            prio_id = prio.id
+            logger.info(f"Priorização '{default_name}' salva como rascunho (#{prio_id}).")
+        finally:
+            prio_db.close()
+
+        yield emit({"type":"complete","result":result,"prioritization_id":prio_id})
 
     return StreamingResponse(event_stream(), media_type="text/event-stream",
                              headers={"Cache-Control":"no-cache","X-Accel-Buffering":"no"})
+
+# ─── Priorizações salvas (drafts) ─────────────────────────────────────────────
+
+@app.get("/prioritizations", tags=["Priorização"])
+async def list_prioritizations(db: Session = Depends(get_db)):
+    prios = db.query(Prioritization).order_by(Prioritization.id.desc()).all()
+    out = []
+    for p in prios:
+        try:
+            item_count = len(json.loads(p.result_json).get("backlog", []))
+        except (json.JSONDecodeError, TypeError):
+            item_count = 0
+        out.append({"id": p.id, "name": p.name, "filename": p.filename, "status": p.status,
+                    "item_count": item_count, "sprint_id": p.sprint_id,
+                    "created_at": p.created_at.isoformat() if p.created_at else None})
+    return out
+
+
+@app.get("/prioritizations/{prio_id}", tags=["Priorização"])
+async def get_prioritization(prio_id: int, db: Session = Depends(get_db)):
+    p = db.query(Prioritization).filter(Prioritization.id == prio_id).first()
+    if not p:
+        raise HTTPException(404, "Priorização não encontrada.")
+    return {"id": p.id, "name": p.name, "filename": p.filename, "status": p.status,
+            "sprint_id": p.sprint_id,
+            "created_at": p.created_at.isoformat() if p.created_at else None,
+            "result": json.loads(p.result_json)}
+
+
+@app.patch("/prioritizations/{prio_id}", tags=["Priorização"])
+async def rename_prioritization(prio_id: int, data: PrioritizationRename, db: Session = Depends(get_db)):
+    p = db.query(Prioritization).filter(Prioritization.id == prio_id).first()
+    if not p:
+        raise HTTPException(404, "Priorização não encontrada.")
+    name = data.name.strip()
+    if not name:
+        raise HTTPException(400, "O nome da priorização não pode ser vazio.")
+    p.name = name
+    db.commit()
+    return {"message": "Priorização renomeada.", "id": p.id, "name": p.name}
+
+
+@app.delete("/prioritizations/{prio_id}", tags=["Priorização"])
+async def delete_prioritization(prio_id: int, db: Session = Depends(get_db)):
+    p = db.query(Prioritization).filter(Prioritization.id == prio_id).first()
+    if not p:
+        raise HTTPException(404, "Priorização não encontrada.")
+    db.delete(p); db.commit()
+    logger.info(f"Priorização #{prio_id} excluída.")
+    return {"message": "Priorização excluída.", "id": prio_id}
 
 # ─── Sprint ───────────────────────────────────────────────────────────────────
 
@@ -217,6 +285,12 @@ async def create_sprint(data: CreateSprintRequest, db: Session = Depends(get_db)
         )
         db.add(feat); db.flush()
         feature_map.append({"title": feat.title, "db_id": feat.id})
+
+    if data.prioritization_id:
+        prio = db.query(Prioritization).filter(Prioritization.id == data.prioritization_id).first()
+        if prio:
+            prio.status = "promoted"
+            prio.sprint_id = new_sprint.id
 
     db.commit()
     logger.info(f"Sprint '{name}' (#{new_sprint.id}) criada com {len(feature_map)} features.")
@@ -251,7 +325,8 @@ async def close_sprint_retro(sprint_id: int, data: RetroRequest, db: Session = D
     async def retro_stream():
         def emit(d): return f"data: {json.dumps(d, ensure_ascii=False)}\n\n"
         n = len(sprint_features)
-        yield emit({"type":"start","message":f"Iniciando análise de retrospectiva com {n} features…"})
+        # Estimativa fixa: a retro faz UMA chamada consolidada ao Ollama, não uma por feature
+        yield emit({"type":"start","message":f"Iniciando análise de retrospectiva com {n} features…","estimated_seconds":45})
 
         overruns, underruns = [], []
         for f in sprint_features:
@@ -282,6 +357,57 @@ async def close_sprint_retro(sprint_id: int, data: RetroRequest, db: Session = D
         yield emit({"type":"complete","result":retro})
 
     return StreamingResponse(retro_stream(), media_type="text/event-stream",
+                             headers={"Cache-Control":"no-cache","X-Accel-Buffering":"no"})
+
+
+@app.post("/sprints/{sprint_id}/suggest-estimates", tags=["Sprint"])
+async def suggest_sprint_estimates(sprint_id: int, db: Session = Depends(get_db)):
+    """Gera sugestões de horas por história (SSE) com base em features de sprints fechadas
+    que tenham actual_hours. Sem histórico, não chama o Ollama. Persiste suggested_hours_ai."""
+    sprint = db.query(Sprint).filter(Sprint.id == sprint_id).first()
+    if not sprint:
+        raise HTTPException(404, "Sprint não encontrada.")
+
+    features = (db.query(Feature).filter(Feature.sprint_id == sprint_id)
+                  .order_by(Feature.priority_rank).all())
+    history_rows = (db.query(Feature).join(Sprint, Feature.sprint_id == Sprint.id)
+                      .filter(Sprint.status == "closed", Feature.actual_hours.isnot(None)).all())
+    history = [{"title": h.title, "description": h.description, "actual_hours": h.actual_hours}
+               for h in history_rows]
+
+    async def suggest_stream():
+        def emit(d): return f"data: {json.dumps(d, ensure_ascii=False)}\n\n"
+        n = len(features)
+
+        if not history:
+            yield emit({"type":"start","total":n,"history_count":0,"estimated_seconds":0})
+            for i, f in enumerate(features):
+                yield emit({"type":"suggestion","current":i+1,"total":n,"feature_id":f.id,"title":f.title,
+                            "suggested_hours":None,"similar_items":[],"no_history":True,
+                            "justification":"Sem histórico suficiente: nenhuma sprint fechada possui horas reais registradas."})
+            yield emit({"type":"complete","suggested":0,
+                        "message":"Sem histórico suficiente — nenhuma sugestão gerada. Feche sprints registrando horas reais na retrospectiva."})
+            return
+
+        # ~35s por história: uma chamada ao Ollama por item, proporcional ao tamanho da sprint
+        yield emit({"type":"start","total":n,"history_count":len(history),"estimated_seconds":n*35})
+        suggested = 0
+        for i, f in enumerate(features):
+            yield emit({"type":"analyzing","current":i+1,"total":n,"feature":f.title})
+            s = await suggest_hours({"title": f.title, "description": f.description or ""}, history)
+            if s.get("suggested_hours") is not None:
+                f.suggested_hours_ai = float(s["suggested_hours"])
+                db.commit()   # persiste por história — progresso sobrevive a interrupções
+                suggested += 1
+            yield emit({"type":"suggestion","current":i+1,"total":n,"feature_id":f.id,"title":f.title,
+                        "suggested_hours":s.get("suggested_hours"),
+                        "similar_items":s.get("similar_items", []),
+                        "justification":s.get("justification", "")})
+        logger.info(f"Sprint #{sprint_id}: sugestões da IA geradas para {suggested}/{n} histórias.")
+        yield emit({"type":"complete","suggested":suggested,
+                    "message":f"Sugestões geradas para {suggested} de {n} histórias."})
+
+    return StreamingResponse(suggest_stream(), media_type="text/event-stream",
                              headers={"Cache-Control":"no-cache","X-Accel-Buffering":"no"})
 
 
@@ -364,6 +490,7 @@ async def get_sprint_features(sprint_id: int, db: Session = Depends(get_db)):
                       "priority_category":f.priority_category,"final_priority_score":f.final_priority_score,
                       "estimated_effort":f.estimated_effort,"actual_effort":f.actual_effort,
                       "estimated_hours_team":f.estimated_hours_team,"actual_hours":f.actual_hours,
+                      "suggested_hours_ai":f.suggested_hours_ai,
                       "team_feedback":f.team_feedback,
                       "delta_pct": round(((f.actual_effort-f.estimated_effort)/f.estimated_effort)*100,1)
                                    if f.actual_effort and f.estimated_effort else None}

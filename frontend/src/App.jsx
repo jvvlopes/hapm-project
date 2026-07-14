@@ -57,9 +57,6 @@ const FeatureCard = memo(({ item, feedback, onFeedbackChange, onSPChange }) => {
         <div className="fcard-est">
           <span className="est-label">PLANEJADO</span>
           <span className="est-val">{estimated} SP</span>
-          {item.estimated_hours_team != null && (
-            <span className="est-hours-team" title="Estimativa consolidada da equipe (Planning Poker)">⏱ {item.estimated_hours_team} h</span>
-          )}
         </div>
       </div>
 
@@ -81,6 +78,19 @@ const FeatureCard = memo(({ item, feedback, onFeedbackChange, onSPChange }) => {
             </span>
           )}
         </div>
+        {(item.estimated_hours_team != null || item.suggested_hours_ai != null) && (
+          <div className="sp-group">
+            <label className="inp-label">ESTIMATIVAS DE TEMPO</label>
+            <div className="hours-compare">
+              {item.estimated_hours_team != null && (
+                <span className="hc-chip hc-team" title="Estimativa consolidada da equipe (Planning Poker)">👥 {item.estimated_hours_team} h</span>
+              )}
+              {item.suggested_hours_ai != null && (
+                <span className="hc-chip hc-ai" title="Sugestão da IA (histórias similares do histórico)">🤖 {item.suggested_hours_ai} h</span>
+              )}
+            </div>
+          </div>
+        )}
         <div className="sp-group">
           <label className="inp-label">HORAS REAIS (opcional)</label>
           <input type="number" className="hours-inp" min="0" step="0.5" placeholder="—"
@@ -136,6 +146,13 @@ function App() {
   const [expandedRow, setExpandedRow] = useState(null);
   const [selectedRanks, setSelectedRanks] = useState(new Set());
   const [velocityInfo, setVelocityInfo]   = useState(null);
+
+  // Priorizações salvas (drafts)
+  const [prioritizations, setPrioritizations] = useState([]);
+  const [currentPrioritizationId, setCurrentPrioritizationId] = useState(null);
+  const [editingPrioId, setEditingPrioId]     = useState(null);
+  const [editingPrioName, setEditingPrioName] = useState('');
+  const [deletePrioId, setDeletePrioId]       = useState(null);
   const fileInputRef  = useRef(null);
   const logsEndRef    = useRef(null);
 
@@ -159,6 +176,13 @@ function App() {
   const [voteDrafts, setVoteDrafts]     = useState({});   // { "rank:voterIdx": string } — valor digitado antes do OK
   const [consolidated, setConsolidated] = useState({});   // { [rank]: string } — override manual da mediana
 
+  // Sugestões da IA (ocultas até a revelação dos votos — anti-ancoragem)
+  const [aiSuggestions, setAiSuggestions] = useState({}); // { [rank]: { hours, similar, justification, noHistory } }
+  const [aiLogs, setAiLogs]           = useState([]);
+  const [aiLoading, setAiLoading]     = useState(false);
+  const [aiProgress, setAiProgress]   = useState(null);
+  const [aiDone, setAiDone]           = useState(false);
+
   // Sprint name modal
   const [showSprintModal, setShowSprintModal] = useState(false);
   const [pendingSprintName, setPendingSprintName] = useState('');
@@ -171,9 +195,10 @@ function App() {
 
   // Auto-scroll logs
   useEffect(() => { logsEndRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [processingLogs]);
-  useEffect(() => { checkOllama(); recoverActiveSprint(); }, []);
+  useEffect(() => { checkOllama(); recoverActiveSprint(); fetchPrioritizations(); }, []);
   useEffect(() => { if (activeTab === 'history' || activeTab === 'sprints') { fetchHistory(); }
                     if (activeTab === 'history') fetchContext();
+                    if (activeTab === 'planning') fetchPrioritizations();
                     if (activeTab === 'sprints' && sprintPhase === 'idle') recoverActiveSprint(); }, [activeTab]);
 
   const checkOllama = async () => {
@@ -191,6 +216,11 @@ function App() {
     setRetroLogs(prev => [...prev, { message, type, time }]);
   }, []);
 
+  const addAiLog = useCallback((message, type = 'info') => {
+    const time = new Date().toLocaleTimeString('pt-BR', { hour:'2-digit', minute:'2-digit', second:'2-digit' });
+    setAiLogs(prev => [...prev, { message, type, time }]);
+  }, []);
+
   const fetchHistory = async () => {
     try { const r = await fetch(`${API}/sprints`); setSprintHistory(await r.json()); } catch {}
   };
@@ -201,6 +231,49 @@ function App() {
     try { const r = await fetch(`${API}/sprints/velocity`); setVelocityInfo(await r.json()); } catch {}
   };
   useEffect(() => { if (results) fetchVelocity(); }, [results]);
+
+  // ── Priorizações salvas (drafts) ───────────────────────────────────────────
+  const fetchPrioritizations = async () => {
+    try { const r = await fetch(`${API}/prioritizations`); setPrioritizations(await r.json()); } catch {}
+  };
+
+  const loadPrioritization = async (id) => {
+    try {
+      const r = await fetch(`${API}/prioritizations/${id}`);
+      if (!r.ok) return;
+      const d = await r.json();
+      setResults(d.result);
+      setSelectedRanks(new Set((d.result.backlog || []).map(i => i.priority_rank)));
+      setCurrentPrioritizationId(d.id);
+      setProcessingLogs([]); setProcessingProgress(null); setExpandedRow(null); setFile(null);
+    } catch {}
+  };
+
+  const startRenamePrio = (p) => { setEditingPrioId(p.id); setEditingPrioName(p.name); };
+
+  const commitRenamePrio = async () => {
+    const id = editingPrioId, name = editingPrioName.trim();
+    setEditingPrioId(null);
+    if (!id || !name) return;
+    try {
+      const r = await fetch(`${API}/prioritizations/${id}`,
+        { method:'PATCH', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ name }) });
+      if (r.ok) setPrioritizations(prev => prev.map(p => p.id === id ? { ...p, name } : p));
+    } catch {}
+  };
+
+  const handleDeletePrioritization = async () => {
+    const id = deletePrioId;
+    setDeletePrioId(null);
+    try {
+      const r = await fetch(`${API}/prioritizations/${id}`, { method:'DELETE' });
+      if (!r.ok) return;
+      setPrioritizations(prev => prev.filter(p => p.id !== id));
+      if (currentPrioritizationId === id) {
+        setCurrentPrioritizationId(null); setResults(null); setSelectedRanks(new Set()); setExpandedRow(null);
+      }
+    } catch {}
+  };
 
   // Reconstrói a sprint ativa a partir do banco (ex.: após reload da página).
   // Sem isso, o React perde o estado mas o backend segue bloqueando novas sprints (409).
@@ -225,8 +298,18 @@ function App() {
           priority_category:    f.priority_category,
           final_priority_score: f.final_priority_score,
           estimated_hours_team: f.estimated_hours_team,
+          suggested_hours_ai:   f.suggested_hours_ai,
         }));
       const map = {}; (data.features || []).forEach(f => { map[f.title] = f.id; });
+
+      // Restaura sugestões da IA persistidas (justificativa/similares só existem na sessão em que foram geradas)
+      const restored = {};
+      (data.features || []).forEach(f => {
+        if (f.suggested_hours_ai != null && f.priority_rank != null) {
+          restored[f.priority_rank] = { hours: f.suggested_hours_ai, similar: [], justification: null };
+        }
+      });
+      if (Object.keys(restored).length > 0) { setAiSuggestions(restored); setAiDone(true); }
 
       setCurrentSprintId(active.id); setCurrentSprintName(active.name);
       setSprintBacklog(backlog); setFeatureMap(map);
@@ -273,6 +356,8 @@ function App() {
             } else if (ev.type === 'complete') {
               setResults(ev.result); setProcessingProgress(p => ({ ...p, current:p?.total ?? 0 }));
               setSelectedRanks(new Set(ev.result.backlog.map(i => i.priority_rank)));
+              setCurrentPrioritizationId(ev.prioritization_id ?? null);
+              fetchPrioritizations();
               addLog(`🎯 Priorização concluída! ${ev.result.backlog.length} features ranqueadas.`, 'complete');
               setLoading(false);
             }
@@ -311,13 +396,18 @@ function App() {
     setShowSprintModal(false);
     const backlogToSend = selectedItems;
     try {
-      const payload = { sprint_name: pendingSprintName.trim() || undefined, backlog: backlogToSend };
+      const payload = { sprint_name: pendingSprintName.trim() || undefined, backlog: backlogToSend,
+                        prioritization_id: currentPrioritizationId || undefined };
       const res  = await fetch(`${API}/sprints/create`, { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload) });
       if (!res.ok) { const err = await res.json(); alert(err.detail || 'Erro ao criar Sprint.'); return; }
       const data = await res.json();
       setCurrentSprintId(data.sprint_id); setCurrentSprintName(data.sprint_name);
       setSprintBacklog(backlogToSend);
       const map = {}; (data.feature_map || []).forEach(f => { map[f.title] = f.db_id; }); setFeatureMap(map);
+      if (currentPrioritizationId) {
+        setPrioritizations(prev => prev.map(p =>
+          p.id === currentPrioritizationId ? { ...p, status: 'promoted', sprint_id: data.sprint_id } : p));
+      }
       resetEstimationSession();
       setSprintPhase('estimating'); setActiveTab('sprints');
     } catch { alert('Erro ao criar Sprint.'); }
@@ -327,13 +417,74 @@ function App() {
   const resetEstimationSession = () => {
     setVoters([]); setVotes({}); setVoteDrafts({}); setConsolidated({});
     setVoterNames(['Membro 1', 'Membro 2', 'Membro 3']);
+    setAiSuggestions({}); setAiLogs([]); setAiLoading(false); setAiProgress(null); setAiDone(false);
   };
 
-  const resizeVoters = (delta) => setVoterNames(prev => {
-    const n = Math.min(8, Math.max(2, prev.length + delta));
-    if (n === prev.length) return prev;
-    return n > prev.length ? [...prev, `Membro ${n}`] : prev.slice(0, n);
+  const handleGenerateSuggestions = async () => {
+    if (aiLoading || !currentSprintId) return;
+    setAiLoading(true); setAiLogs([]); setAiProgress(null);
+    const rankByFeatureId = {};
+    (sprintBacklog || []).forEach(it => {
+      const fid = featureMap[it.title];
+      if (fid) rankByFeatureId[fid] = it.priority_rank;
+    });
+    try {
+      const response = await fetch(`${API}/sprints/${currentSprintId}/suggest-estimates`, { method:'POST' });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const reader = response.body.getReader(); const decoder = new TextDecoder(); let buffer = '';
+      while (true) {
+        const { done, value } = await reader.read(); if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split('\n'); buffer = lines.pop() ?? '';
+        for (const line of lines) {
+          if (!line.startsWith('data: ')) continue;
+          try {
+            const ev = JSON.parse(line.slice(6));
+            if (ev.type === 'start') {
+              setAiProgress({ current:0, total:ev.total });
+              if (ev.history_count > 0) {
+                addAiLog(`🤖 Gerando sugestões para ${ev.total} histórias com base em ${ev.history_count} item(ns) concluído(s) do histórico…`, 'start');
+                addAiLog(`⏱  Tempo estimado: ~${ev.estimated_seconds}s (${ev.total} histórias × ~35s cada)`, 'info');
+              } else {
+                addAiLog('ℹ️ Sem histórico com horas reais — nenhuma sugestão será gerada.', 'info');
+              }
+            } else if (ev.type === 'analyzing') {
+              setAiProgress({ current:ev.current-1, total:ev.total });
+              addAiLog(`⏳ [${ev.current}/${ev.total}] Analisando similaridade: "${ev.feature}"`, 'progress');
+            } else if (ev.type === 'suggestion') {
+              setAiProgress({ current:ev.current, total:ev.total });
+              const rank = rankByFeatureId[ev.feature_id];
+              if (rank != null) {
+                setAiSuggestions(prev => ({ ...prev, [rank]: {
+                  hours: ev.suggested_hours, similar: ev.similar_items || [],
+                  justification: ev.justification, noHistory: !!ev.no_history,
+                } }));
+              }
+              if (ev.suggested_hours != null) {
+                addAiLog(`✅ "${ev.title}" → ${ev.suggested_hours} h (base: ${(ev.similar_items || []).join(', ') || 'histórico geral'})`, 'success');
+              } else {
+                addAiLog(`ℹ️ "${ev.title}" → sem sugestão (${ev.justification})`, 'info');
+              }
+            } else if (ev.type === 'complete') {
+              addAiLog(`🎯 ${ev.message}`, 'complete');
+              setAiProgress(p => ({ ...p, current: p?.total ?? 0 }));
+              setAiLoading(false); setAiDone(true);
+            }
+          } catch {}
+        }
+      }
+    } catch (error) { addAiLog(`❌ Erro: ${error.message}`, 'error'); setAiLoading(false); }
+  };
+
+  const addVoter = () => setVoterNames(prev => {
+    if (prev.length >= 8) return prev;
+    let n = 1;
+    while (prev.includes(`Membro ${n}`)) n++;   // menor número livre — não renomeia os já editados
+    return [...prev, `Membro ${n}`];
   });
+
+  const removeVoter = (idx) => setVoterNames(prev =>
+    prev.length <= 2 ? prev : prev.filter((_, i) => i !== idx));
 
   const median = (arr) => {
     const s = [...arr].sort((a, b) => a - b);
@@ -382,7 +533,11 @@ function App() {
       const res = await fetch(`${API}/sprints/${currentSprintId}/estimates`,
         { method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ estimates }) });
       if (!res.ok) { const err = await res.json(); alert(err.detail || 'Erro ao salvar estimativas.'); return; }
-      setSprintBacklog(prev => prev.map(item => ({ ...item, estimated_hours_team: storyConsolidated(item) })));
+      setSprintBacklog(prev => prev.map(item => ({
+        ...item,
+        estimated_hours_team: storyConsolidated(item),
+        suggested_hours_ai:   aiSuggestions[item.priority_rank]?.hours ?? item.suggested_hours_ai ?? null,
+      })));
       setSprintPhase('active');
     } catch { alert('Erro ao salvar estimativas.'); }
   };
@@ -392,6 +547,10 @@ function App() {
       const res = await fetch(`${API}/sprints/${currentSprintId}/estimates`,
         { method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ estimates: [] }) });
       if (!res.ok) { const err = await res.json(); alert(err.detail || 'Erro ao pular estimativa.'); return; }
+      setSprintBacklog(prev => prev.map(item => ({
+        ...item,
+        suggested_hours_ai: aiSuggestions[item.priority_rank]?.hours ?? item.suggested_hours_ai ?? null,
+      })));
       setSprintPhase('active');
     } catch { alert('Erro ao pular estimativa.'); }
   };
@@ -434,7 +593,10 @@ function App() {
           if (!line.startsWith('data: ')) continue;
           try {
             const ev = JSON.parse(line.slice(6));
-            if (ev.type === 'start')    addRetroLog(`🧠 ${ev.message}`, 'start');
+            if (ev.type === 'start') {
+              addRetroLog(`🧠 ${ev.message}`, 'start');
+              addRetroLog(`⏱  Tempo estimado: ~${ev.estimated_seconds || 45}s (análise consolidada da sprint em uma única chamada ao Ollama, independente do nº de features)`, 'info');
+            }
             else if (ev.type === 'step') addRetroLog(`📊 ${ev.message}`, 'step');
             else if (ev.type === 'analyzing') addRetroLog(`⏳ ${ev.message}`, 'progress');
             else if (ev.type === 'complete') {
@@ -462,7 +624,7 @@ function App() {
 
   const handleNextCycle = () => {
     setResults(null); setSprintPhase('idle'); setCurrentSprintId(null); setCurrentSprintName('');
-    setSprintBacklog(null); setSelectedRanks(new Set()); setVelocityInfo(null);
+    setSprintBacklog(null); setSelectedRanks(new Set()); setVelocityInfo(null); setCurrentPrioritizationId(null);
     setFeatureMap({}); setRetroFeedback({}); setRetroInsights(null); setSprintEndDate(todayLocalISO());
     setProcessingLogs([]); setProcessingProgress(null); setRetroLogs([]); setFile(null);
     setExpandedRow(null); resetEstimationSession(); setActiveTab('planning'); fetchHistory();
@@ -482,6 +644,7 @@ function App() {
       setSprintBacklog(null); setSelectedRanks(new Set()); setVelocityInfo(null);
       setFeatureMap({}); setRetroFeedback({}); setRetroInsights(null); setSprintEndDate(todayLocalISO());
       setProcessingLogs([]); setProcessingProgress(null); setFile(null); resetEstimationSession();
+      setPrioritizations([]); setCurrentPrioritizationId(null); setEditingPrioId(null); setDeletePrioId(null);
       setSprintHistory([]); setExpandedRow(null); setActiveTab('planning');
     } catch { alert('Erro ao resetar banco.'); }
   };
@@ -533,6 +696,8 @@ function App() {
     </div>
   );
 
+  const fmt = (iso) => iso ? new Date(iso).toLocaleDateString('pt-BR', { day:'2-digit', month:'2-digit', year:'numeric' }) : '—';
+
   // ── PLANNING VIEW ──────────────────────────────────────────────────────────
   const PlanningView = (
     <div className="view">
@@ -555,6 +720,52 @@ function App() {
         {loading && <div className="upload-busy"><span className="spinner" /><span>Processando com Ollama — cada feature leva ~30–60s</span></div>}
       </div>
 
+      {prioritizations.length > 0 && (
+        <div className="pz-section">
+          <div className="pz-head">
+            <h3 className="section-title">Priorizações salvas</h3>
+            <span className="pz-hint">Clique em uma priorização para reabri-la — nada se perde ao recarregar a página</span>
+          </div>
+          <div className="pz-list">
+            {prioritizations.map(p => (
+              <div key={p.id}
+                className={`pz-item ${currentPrioritizationId === p.id ? 'pz-item--open' : ''}`}
+                onClick={() => loadPrioritization(p.id)}>
+                <div className="pz-main">
+                  {editingPrioId === p.id
+                    ? <input type="text" className="pz-name-inp" value={editingPrioName} autoFocus
+                        onClick={e => e.stopPropagation()}
+                        onChange={e => setEditingPrioName(e.target.value)}
+                        onBlur={commitRenamePrio}
+                        onKeyDown={e => { if (e.key === 'Enter') commitRenamePrio(); if (e.key === 'Escape') setEditingPrioId(null); }} />
+                    : <span className="pz-name">{p.name}</span>}
+                  <span className="pz-meta">{p.filename || 'sem arquivo'} · {fmt(p.created_at)} · {p.item_count} {p.item_count === 1 ? 'item' : 'itens'}</span>
+                </div>
+                <div className="pz-actions" onClick={e => e.stopPropagation()}>
+                  <span className={`pz-badge pz-badge--${p.status}`}>
+                    {p.status === 'promoted' ? '🏃 promovida' : '📝 rascunho'}
+                  </span>
+                  <button className="pz-icon-btn" title="Renomear" onClick={() => startRenamePrio(p)}>✏️</button>
+                  <button className="pz-icon-btn pz-icon-btn--danger" title="Excluir" onClick={() => setDeletePrioId(p.id)}>🗑</button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {deletePrioId && (
+        <div className="modal-overlay"><div className="modal-box">
+          <h3>🗑 Excluir priorização?</h3>
+          <p>"{prioritizations.find(p => p.id === deletePrioId)?.name}" será removida <strong>permanentemente</strong>.
+             Sprints já criadas a partir dela não são afetadas.</p>
+          <div className="modal-actions">
+            <button className="btn-outline" onClick={() => setDeletePrioId(null)}>Cancelar</button>
+            <button className="btn-danger" onClick={handleDeletePrioritization}>Excluir</button>
+          </div>
+        </div></div>
+      )}
+
       {processingLogs.length > 0 && (
         <LogPanel logs={processingLogs} loading={loading} progress={processingProgress}
           title={`Log de Processamento — Ollama/${ollamaStatus?.active_model || 'llama3'}`} />
@@ -566,13 +777,13 @@ function App() {
             <div><h3>Priorização Concluída</h3>
               <p className="results-meta">{results.backlog.length} features · fusão 40% Q + 40% S + 20% E · {ollamaStatus?.active_model || 'llama3'}</p>
             </div>
-            {sprintPhase === 'idle'
-              ? <button className="btn-primary" onClick={openSprintModal} disabled={selectedItems.length === 0}
-                  title={selectedItems.length === 0 ? 'Selecione ao menos uma feature' : undefined}>
-                  🏃 Iniciar Sprint ({selectedItems.length})
-                </button>
-              : <div className="sprint-active-badge">Sprint ativa: <strong>{currentSprintName}</strong></div>
-            }
+            <button className="btn-primary" onClick={openSprintModal}
+              disabled={sprintPhase !== 'idle' || selectedItems.length === 0}
+              title={sprintPhase !== 'idle'
+                ? 'Encerre a sprint ativa para iniciar outra — esta priorização fica salva como rascunho'
+                : selectedItems.length === 0 ? 'Selecione ao menos uma feature' : undefined}>
+              🏃 Iniciar Sprint ({selectedItems.length})
+            </button>
           </div>
 
           {sprintPhase === 'idle' && (() => {
@@ -697,8 +908,6 @@ function App() {
   );
 
   // ── SPRINTS VIEW ───────────────────────────────────────────────────────────
-  const fmt = (iso) => iso ? new Date(iso).toLocaleDateString('pt-BR', { day:'2-digit', month:'2-digit', year:'numeric' }) : '—';
-
   const revealedCount = (sprintBacklog || []).filter(it => storyConsolidated(it) != null).length;
 
   const SprintsView = (
@@ -708,7 +917,7 @@ function App() {
         <>
           <div className="view-header">
             <div><h2 className="view-title">🃏 Estimativa — {currentSprintName}</h2>
-              <p className="view-sub">Planning Poker: cada membro vota o tempo em horas por história; os votos são revelados quando todos votarem</p></div>
+              <p className="view-sub">Planning Poker: cada membro vota o <strong>tempo estimado em HORAS de trabalho</strong> para concluir cada história; os votos são revelados quando todos votarem</p></div>
             {voters.length > 0 && (
               <div className="fill-counter">
                 <span className="fill-n">{revealedCount}</span>
@@ -722,20 +931,19 @@ function App() {
           {voters.length === 0 ? (
             <div className="est-setup">
               <h3>Quem participa da votação?</h3>
-              <p className="est-setup-sub">Defina de 2 a 8 votantes. Os nomes são opcionais — a votação é local, por revezamento na mesma máquina.</p>
-              <div className="est-count-row">
-                <label className="inp-label">NÚMERO DE VOTANTES</label>
-                <div className="sp-stepper est-count-stepper">
-                  <button className="sp-btn" onClick={() => resizeVoters(-1)}>−</button>
-                  <input type="number" className="sp-inp" value={voterNames.length} readOnly />
-                  <button className="sp-btn" onClick={() => resizeVoters(1)}>+</button>
-                </div>
-              </div>
-              <div className="est-names-grid">
+              <p className="est-setup-sub">De 2 a 8 votantes. Os nomes são opcionais — a votação é local, por revezamento na mesma máquina.</p>
+              <div className="est-voter-list">
                 {voterNames.map((name, i) => (
-                  <input key={i} type="text" className="sprint-name-input" value={name} placeholder={`Membro ${i + 1}`}
-                    onChange={e => setVoterNames(prev => prev.map((v, j) => j === i ? e.target.value : v))} />
+                  <div key={i} className="est-voter-setup-row">
+                    <input type="text" className="sprint-name-input" value={name} placeholder={`Membro ${i + 1}`}
+                      onChange={e => setVoterNames(prev => prev.map((v, j) => j === i ? e.target.value : v))} />
+                    <button className="est-remove-voter" title="Remover votante"
+                      onClick={() => removeVoter(i)} disabled={voterNames.length <= 2}>✕</button>
+                  </div>
                 ))}
+                <button className="est-add-voter" onClick={addVoter} disabled={voterNames.length >= 8}>
+                  + Adicionar votante {voterNames.length >= 8 ? '(máx. 8)' : ''}
+                </button>
               </div>
               <div className="est-setup-actions">
                 <button className="btn-outline" onClick={handleSkipEstimation}>⏭ Pular estimativa</button>
@@ -746,6 +954,19 @@ function App() {
             </div>
           ) : (
             <>
+              <div className="ai-suggest-bar">
+                <p className="ai-suggest-info">
+                  <strong>🤖 Sugestão da IA</strong> — calculada a partir de histórias semanticamente similares já concluídas.
+                  Fica <strong>oculta até a revelação dos votos</strong> de cada história, para não ancorar a estimativa da equipe.
+                </p>
+                <button className="btn-outline" onClick={handleGenerateSuggestions} disabled={aiLoading || aiDone}>
+                  {aiLoading ? <><span className="spinner" />Gerando…</> : aiDone ? '✓ Sugestões geradas' : '🤖 Gerar sugestões da IA'}
+                </button>
+              </div>
+              {aiLogs.length > 0 && (
+                <LogPanel logs={aiLogs} loading={aiLoading} progress={aiProgress}
+                  title={`Log — Sugestões de Estimativa (Ollama/${ollamaStatus?.active_model || 'llama3'})`} />
+              )}
               <div className="est-grid">
                 {sprintBacklog.map(item => {
                   const rank     = item.priority_rank;
@@ -764,8 +985,11 @@ function App() {
                           <h4 className="fcard-title">{item.title}</h4>
                         </div>
                         <div className="fcard-est">
-                          <span className="est-label">PLANEJADO</span>
+                          <span className="est-label">COMPLEXIDADE PLANEJADA</span>
                           <span className="est-val">{item.effort_story_points || 0} SP</span>
+                          {!allVoted && aiSuggestions[rank] && !aiSuggestions[rank].noHistory && aiSuggestions[rank].hours != null && (
+                            <span className="est-ai-ready-chip" title="Sugestão da IA pronta — será exibida após a revelação dos votos">🤖 pronta</span>
+                          )}
                         </div>
                       </div>
                       <div className="est-voters">
@@ -781,10 +1005,13 @@ function App() {
                                   ? <button className="est-voted-chip" title="Clique para alterar o voto"
                                       onClick={() => unvote(rank, i)}>✓ votou</button>
                                   : <div className="est-vote-row">
-                                      <input type="number" className="est-vote-inp" min="0" step="0.5" placeholder="h"
-                                        value={voteDrafts[draftKey] ?? ''}
-                                        onChange={e => setVoteDrafts(prev => ({ ...prev, [draftKey]: e.target.value }))}
-                                        onKeyDown={e => e.key === 'Enter' && castVote(rank, i)} />
+                                      <div className="est-inp-wrap">
+                                        <input type="number" className="est-vote-inp" min="0" step="0.5" placeholder="0"
+                                          value={voteDrafts[draftKey] ?? ''}
+                                          onChange={e => setVoteDrafts(prev => ({ ...prev, [draftKey]: e.target.value }))}
+                                          onKeyDown={e => e.key === 'Enter' && castVote(rank, i)} />
+                                        <span className="est-inp-suffix">h</span>
+                                      </div>
                                       <button className="est-ok-btn" onClick={() => castVote(rank, i)}
                                         disabled={!(parseFloat(voteDrafts[draftKey]) >= 0)}>OK</button>
                                     </div>}
@@ -801,17 +1028,44 @@ function App() {
                           )}
                           <div className="est-result-row">
                             <div className="est-median">
-                              <span className="est-label">MEDIANA</span>
+                              <span className="est-label">MEDIANA DA EQUIPE</span>
                               <span className="est-median-val">{med} h</span>
                             </div>
+                            {aiSuggestions[rank]
+                              ? (aiSuggestions[rank].hours != null
+                                  ? <div className="est-ai-box">
+                                      <span className="est-label">SUGESTÃO DA IA</span>
+                                      <span className="est-ai-val">🤖 {aiSuggestions[rank].hours} h</span>
+                                    </div>
+                                  : <div className="est-ai-box est-ai-box--empty">
+                                      <span className="est-label">SUGESTÃO DA IA</span>
+                                      <span className="est-ai-empty">sem histórico suficiente</span>
+                                    </div>)
+                              : !aiDone && (
+                                  <div className="est-ai-box est-ai-box--empty">
+                                    <span className="est-label">SUGESTÃO DA IA</span>
+                                    <button className="est-ai-gen-btn" onClick={handleGenerateSuggestions} disabled={aiLoading}>
+                                      {aiLoading ? 'gerando…' : '🤖 Gerar agora'}
+                                    </button>
+                                  </div>
+                                )}
                             <div className="est-cons-group">
-                              <label className="inp-label">ESTIMATIVA CONSOLIDADA (H)</label>
-                              <input type="number" className="est-cons-inp" min="0" step="0.5"
-                                value={consolidated[rank] ?? String(med)}
-                                onChange={e => setConsolidated(prev => ({ ...prev, [rank]: e.target.value }))} />
+                              <label className="inp-label">ESTIMATIVA CONSOLIDADA</label>
+                              <div className="est-inp-wrap est-cons-wrap">
+                                <input type="number" className="est-cons-inp" min="0" step="0.5"
+                                  value={consolidated[rank] ?? String(med)}
+                                  onChange={e => setConsolidated(prev => ({ ...prev, [rank]: e.target.value }))} />
+                                <span className="est-inp-suffix">h</span>
+                              </div>
                             </div>
                             <button className="btn-outline est-revote-btn" onClick={() => handleRevote(rank)}>🔄 Nova rodada</button>
                           </div>
+                          {aiSuggestions[rank]?.justification && aiSuggestions[rank].hours != null && (
+                            <p className="est-ai-just">
+                              💬 {aiSuggestions[rank].justification}
+                              {aiSuggestions[rank].similar?.length > 0 && <> · <strong>Base:</strong> {aiSuggestions[rank].similar.join(', ')}</>}
+                            </p>
+                          )}
                         </div>
                       )}
                     </div>
@@ -863,7 +1117,7 @@ function App() {
               <div className="end-date-group">
                 <label className="inp-label" htmlFor="sprint-end-date">DATA DE TÉRMINO (opcional)</label>
                 <input id="sprint-end-date" type="date" className="date-inp"
-                  value={sprintEndDate} max={todayLocalISO()}
+                  value={sprintEndDate}
                   onChange={e => setSprintEndDate(e.target.value)} disabled={retroLoading} />
               </div>
               <button className="btn-primary btn-lg" onClick={handleFinishSprint} disabled={retroLoading}>

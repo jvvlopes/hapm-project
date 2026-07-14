@@ -4,6 +4,12 @@ import './App.css';
 
 const API = 'http://localhost:8000';
 
+const todayLocalISO = () => {
+  const d = new Date();
+  d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
+  return d.toISOString().slice(0, 10);
+};
+
 // ─── Questões da retrospectiva (baseadas no doc de avaliação do TCC) ─────────
 const RETRO_QUESTIONS = [
   { id:'q1', dim:'2.1 · Alinhamento PO/IA vs Execução',
@@ -51,6 +57,9 @@ const FeatureCard = memo(({ item, feedback, onFeedbackChange, onSPChange }) => {
         <div className="fcard-est">
           <span className="est-label">PLANEJADO</span>
           <span className="est-val">{estimated} SP</span>
+          {item.estimated_hours_team != null && (
+            <span className="est-hours-team" title="Estimativa consolidada da equipe (Planning Poker)">⏱ {item.estimated_hours_team} h</span>
+          )}
         </div>
       </div>
 
@@ -71,6 +80,12 @@ const FeatureCard = memo(({ item, feedback, onFeedbackChange, onSPChange }) => {
               {delta > 0 ? `+${delta}` : delta === 0 ? '±0' : delta} SP {delta > 0 ? '▲' : delta < 0 ? '▼' : '✓'}
             </span>
           )}
+        </div>
+        <div className="sp-group">
+          <label className="inp-label">HORAS REAIS (opcional)</label>
+          <input type="number" className="hours-inp" min="0" step="0.5" placeholder="—"
+            value={fb.actualHours || ''}
+            onChange={e => onFeedbackChange(item.priority_rank, 'actualHours', e.target.value)} />
         </div>
       </div>
 
@@ -119,6 +134,8 @@ function App() {
   const [processingProgress, setProcessingProgress] = useState(null);
   const [results, setResults]       = useState(null);
   const [expandedRow, setExpandedRow] = useState(null);
+  const [selectedRanks, setSelectedRanks] = useState(new Set());
+  const [velocityInfo, setVelocityInfo]   = useState(null);
   const fileInputRef  = useRef(null);
   const logsEndRef    = useRef(null);
 
@@ -126,11 +143,21 @@ function App() {
   const [sprintPhase, setSprintPhase]       = useState('idle');
   const [currentSprintId, setCurrentSprintId] = useState(null);
   const [currentSprintName, setCurrentSprintName] = useState('');
+  const [sprintBacklog, setSprintBacklog]   = useState(null);
   const [featureMap, setFeatureMap]         = useState({});
   const [retroFeedback, setRetroFeedback]   = useState({});
   const [retroInsights, setRetroInsights]   = useState(null);
   const [retroLogs, setRetroLogs]           = useState([]);
   const [retroLoading, setRetroLoading]     = useState(false);
+  const [sprintEndDate, setSprintEndDate]   = useState(todayLocalISO);
+  const [showCancelModal, setShowCancelModal] = useState(false);
+
+  // Estimativa (Planning Poker local — máquina única, votos por revezamento)
+  const [voterNames, setVoterNames]     = useState(['Membro 1', 'Membro 2', 'Membro 3']);
+  const [voters, setVoters]             = useState([]);   // vazio = setup da sessão ainda não concluído
+  const [votes, setVotes]               = useState({});   // { [rank]: { [voterIdx]: number } }
+  const [voteDrafts, setVoteDrafts]     = useState({});   // { "rank:voterIdx": string } — valor digitado antes do OK
+  const [consolidated, setConsolidated] = useState({});   // { [rank]: string } — override manual da mediana
 
   // Sprint name modal
   const [showSprintModal, setShowSprintModal] = useState(false);
@@ -144,9 +171,10 @@ function App() {
 
   // Auto-scroll logs
   useEffect(() => { logsEndRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [processingLogs]);
-  useEffect(() => { checkOllama(); }, []);
+  useEffect(() => { checkOllama(); recoverActiveSprint(); }, []);
   useEffect(() => { if (activeTab === 'history' || activeTab === 'sprints') { fetchHistory(); }
-                    if (activeTab === 'history') fetchContext(); }, [activeTab]);
+                    if (activeTab === 'history') fetchContext();
+                    if (activeTab === 'sprints' && sprintPhase === 'idle') recoverActiveSprint(); }, [activeTab]);
 
   const checkOllama = async () => {
     try { const r = await fetch(`${API}/health/ollama`); setOllamaStatus(await r.json()); }
@@ -168,6 +196,43 @@ function App() {
   };
   const fetchContext = async () => {
     try { const r = await fetch(`${API}/strategic-context`); const d = await r.json(); setStrategicContext(d.content || ''); } catch {}
+  };
+  const fetchVelocity = async () => {
+    try { const r = await fetch(`${API}/sprints/velocity`); setVelocityInfo(await r.json()); } catch {}
+  };
+  useEffect(() => { if (results) fetchVelocity(); }, [results]);
+
+  // Reconstrói a sprint ativa a partir do banco (ex.: após reload da página).
+  // Sem isso, o React perde o estado mas o backend segue bloqueando novas sprints (409).
+  const recoverActiveSprint = async () => {
+    try {
+      const r = await fetch(`${API}/sprints`);
+      const sprints = await r.json();
+      setSprintHistory(sprints);
+      const active = sprints.find(s => s.status === 'active');
+      if (!active) return;
+
+      const fr = await fetch(`${API}/sprints/${active.id}/features`);
+      if (!fr.ok) return;
+      const data = await fr.json();
+      const backlog = (data.features || [])
+        .slice()
+        .sort((a, b) => (a.priority_rank || 0) - (b.priority_rank || 0))
+        .map(f => ({
+          priority_rank:        f.priority_rank,
+          title:                f.title,
+          effort_story_points:  f.estimated_effort,
+          priority_category:    f.priority_category,
+          final_priority_score: f.final_priority_score,
+          estimated_hours_team: f.estimated_hours_team,
+        }));
+      const map = {}; (data.features || []).forEach(f => { map[f.title] = f.id; });
+
+      setCurrentSprintId(active.id); setCurrentSprintName(active.name);
+      setSprintBacklog(backlog); setFeatureMap(map);
+      // Estimativas ainda não confirmadas/puladas → retoma na fase de estimativa
+      setSprintPhase(data.sprint?.estimated_at ? 'active' : 'estimating');
+    } catch {}
   };
 
   // ── Handlers: Planning ─────────────────────────────────────────────────────
@@ -207,6 +272,7 @@ function App() {
               addLog(`🔄 ${ev.message}`, 'step');
             } else if (ev.type === 'complete') {
               setResults(ev.result); setProcessingProgress(p => ({ ...p, current:p?.total ?? 0 }));
+              setSelectedRanks(new Set(ev.result.backlog.map(i => i.priority_rank)));
               addLog(`🎯 Priorização concluída! ${ev.result.backlog.length} features ranqueadas.`, 'complete');
               setLoading(false);
             }
@@ -214,6 +280,24 @@ function App() {
         }
       }
     } catch (error) { addLog(`❌ Erro: ${error.message}`, 'error'); setLoading(false); }
+  };
+
+  // ── Seleção de subconjunto para a sprint ───────────────────────────────────
+  const selectedItems = (results?.backlog || []).filter(i => selectedRanks.has(i.priority_rank));
+  const selectedSP    = selectedItems.reduce((sum, i) => sum + (i.effort_story_points || 0), 0);
+
+  const toggleSelected = useCallback((rank) => {
+    setSelectedRanks(prev => {
+      const next = new Set(prev);
+      next.has(rank) ? next.delete(rank) : next.add(rank);
+      return next;
+    });
+  }, []);
+
+  const toggleSelectAll = () => {
+    setSelectedRanks(prev => prev.size === (results?.backlog?.length || 0)
+      ? new Set()
+      : new Set((results?.backlog || []).map(i => i.priority_rank)));
   };
 
   // ── Sprint name modal ──────────────────────────────────────────────────────
@@ -225,15 +309,91 @@ function App() {
 
   const handleStartSprint = async () => {
     setShowSprintModal(false);
+    const backlogToSend = selectedItems;
     try {
-      const payload = { sprint_name: pendingSprintName.trim() || undefined, backlog: results.backlog };
+      const payload = { sprint_name: pendingSprintName.trim() || undefined, backlog: backlogToSend };
       const res  = await fetch(`${API}/sprints/create`, { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload) });
       if (!res.ok) { const err = await res.json(); alert(err.detail || 'Erro ao criar Sprint.'); return; }
       const data = await res.json();
       setCurrentSprintId(data.sprint_id); setCurrentSprintName(data.sprint_name);
+      setSprintBacklog(backlogToSend);
       const map = {}; (data.feature_map || []).forEach(f => { map[f.title] = f.db_id; }); setFeatureMap(map);
-      setSprintPhase('active'); setActiveTab('sprints');
+      resetEstimationSession();
+      setSprintPhase('estimating'); setActiveTab('sprints');
     } catch { alert('Erro ao criar Sprint.'); }
+  };
+
+  // ── Estimativa (Planning Poker) ────────────────────────────────────────────
+  const resetEstimationSession = () => {
+    setVoters([]); setVotes({}); setVoteDrafts({}); setConsolidated({});
+    setVoterNames(['Membro 1', 'Membro 2', 'Membro 3']);
+  };
+
+  const resizeVoters = (delta) => setVoterNames(prev => {
+    const n = Math.min(8, Math.max(2, prev.length + delta));
+    if (n === prev.length) return prev;
+    return n > prev.length ? [...prev, `Membro ${n}`] : prev.slice(0, n);
+  });
+
+  const median = (arr) => {
+    const s = [...arr].sort((a, b) => a - b);
+    const mid = Math.floor(s.length / 2);
+    return s.length % 2 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
+  };
+
+  const castVote = (rank, idx) => {
+    const v = parseFloat(voteDrafts[`${rank}:${idx}`]);
+    if (isNaN(v) || v < 0) return;
+    setVotes(prev => ({ ...prev, [rank]: { ...prev[rank], [idx]: v } }));
+  };
+
+  const unvote = (rank, idx) => {
+    setVoteDrafts(prev => ({ ...prev, [`${rank}:${idx}`]: String(votes[rank]?.[idx] ?? '') }));
+    setVotes(prev => { const nr = { ...prev[rank] }; delete nr[idx]; return { ...prev, [rank]: nr }; });
+  };
+
+  const handleRevote = (rank) => {
+    setVotes(prev => ({ ...prev, [rank]: {} }));
+    setConsolidated(prev => { const n = { ...prev }; delete n[rank]; return n; });
+    setVoteDrafts(prev => {
+      const n = { ...prev };
+      voters.forEach((_, i) => delete n[`${rank}:${i}`]);
+      return n;
+    });
+  };
+
+  // Estimativa consolidada de uma história: override manual ou mediana dos votos (null = ainda não revelada/inválida)
+  const storyConsolidated = (item) => {
+    const votesFor = votes[item.priority_rank] || {};
+    const allVoted = voters.length > 0 && voters.every((_, i) => votesFor[i] != null);
+    if (!allVoted) return null;
+    const med = median(voters.map((_, i) => votesFor[i]));
+    const v = parseFloat(consolidated[item.priority_rank] ?? med);
+    return isNaN(v) || v < 0 ? null : v;
+  };
+
+  const handleConfirmEstimates = async () => {
+    const estimates = (sprintBacklog || []).map(item => ({
+      feature_id: featureMap[item.title] || 0,
+      estimated_hours_team: storyConsolidated(item),
+    }));
+    if (estimates.some(e => e.estimated_hours_team == null)) return;
+    try {
+      const res = await fetch(`${API}/sprints/${currentSprintId}/estimates`,
+        { method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ estimates }) });
+      if (!res.ok) { const err = await res.json(); alert(err.detail || 'Erro ao salvar estimativas.'); return; }
+      setSprintBacklog(prev => prev.map(item => ({ ...item, estimated_hours_team: storyConsolidated(item) })));
+      setSprintPhase('active');
+    } catch { alert('Erro ao salvar estimativas.'); }
+  };
+
+  const handleSkipEstimation = async () => {
+    try {
+      const res = await fetch(`${API}/sprints/${currentSprintId}/estimates`,
+        { method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ estimates: [] }) });
+      if (!res.ok) { const err = await res.json(); alert(err.detail || 'Erro ao pular estimativa.'); return; }
+      setSprintPhase('active');
+    } catch { alert('Erro ao pular estimativa.'); }
   };
 
   const handleFeedbackChange = useCallback((rank, field, value) => {
@@ -249,18 +409,21 @@ function App() {
 
   const handleFinishSprint = async () => {
     setRetroLoading(true); setRetroLogs([]);
-    const payload = (results?.backlog || []).map(item => {
+    const payload = (sprintBacklog || []).map(item => {
       const raw = retroFeedback[item.priority_rank]?.actual;
       const actual = parseFloat(raw);
+      const hours = parseFloat(retroFeedback[item.priority_rank]?.actualHours);
       return {
         feature_id:    featureMap[item.title] || 0,
         actual_effort: isNaN(actual) ? (item.effort_story_points || 0) : actual,
+        actual_hours:  isNaN(hours) ? null : hours,
         team_feedback: retroFeedback[item.priority_rank]?.team_feedback || 'Sem feedback.',
       };
     });
     try {
       const response = await fetch(`${API}/sprints/${currentSprintId}/retrospective`,
-        { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload) });
+        { method:'POST', headers:{'Content-Type':'application/json'},
+          body:JSON.stringify({ feedback: payload, ended_at: sprintEndDate || undefined }) });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const reader = response.body.getReader(); const decoder = new TextDecoder(); let buffer = '';
       while (true) {
@@ -285,11 +448,24 @@ function App() {
     } catch (error) { addRetroLog(`❌ Erro: ${error.message}`, 'error'); setRetroLoading(false); }
   };
 
+  const handleCancelSprint = async () => {
+    try {
+      const res = await fetch(`${API}/sprints/${currentSprintId}/cancel`, { method:'POST' });
+      if (!res.ok) { const err = await res.json(); alert(err.detail || 'Erro ao cancelar sprint.'); return; }
+      setShowCancelModal(false);
+      setSprintPhase('idle'); setCurrentSprintId(null); setCurrentSprintName('');
+      setSprintBacklog(null); setFeatureMap({}); setRetroFeedback({}); setRetroInsights(null);
+      setRetroLogs([]); setSprintEndDate(todayLocalISO()); resetEstimationSession();
+      fetchHistory();
+    } catch { alert('Erro ao cancelar sprint.'); }
+  };
+
   const handleNextCycle = () => {
     setResults(null); setSprintPhase('idle'); setCurrentSprintId(null); setCurrentSprintName('');
-    setFeatureMap({}); setRetroFeedback({}); setRetroInsights(null);
+    setSprintBacklog(null); setSelectedRanks(new Set()); setVelocityInfo(null);
+    setFeatureMap({}); setRetroFeedback({}); setRetroInsights(null); setSprintEndDate(todayLocalISO());
     setProcessingLogs([]); setProcessingProgress(null); setRetroLogs([]); setFile(null);
-    setExpandedRow(null); setActiveTab('planning'); fetchHistory();
+    setExpandedRow(null); resetEstimationSession(); setActiveTab('planning'); fetchHistory();
   };
 
   const handleSaveContext = async () => {
@@ -303,8 +479,9 @@ function App() {
     try {
       await fetch(`${API}/db/reset?confirm=CONFIRMAR`, { method:'DELETE' });
       setShowResetModal(false); setResults(null); setSprintPhase('idle'); setCurrentSprintId(null);
-      setFeatureMap({}); setRetroFeedback({}); setRetroInsights(null);
-      setProcessingLogs([]); setProcessingProgress(null); setFile(null);
+      setSprintBacklog(null); setSelectedRanks(new Set()); setVelocityInfo(null);
+      setFeatureMap({}); setRetroFeedback({}); setRetroInsights(null); setSprintEndDate(todayLocalISO());
+      setProcessingLogs([]); setProcessingProgress(null); setFile(null); resetEstimationSession();
       setSprintHistory([]); setExpandedRow(null); setActiveTab('planning');
     } catch { alert('Erro ao resetar banco.'); }
   };
@@ -321,7 +498,7 @@ function App() {
   };
 
   // ── Tabs ───────────────────────────────────────────────────────────────────
-  const sprintLabel = sprintPhase === 'active' ? 'Sprints 🔴' : sprintPhase === 'retro' ? 'Sprints ✓' : 'Sprints';
+  const sprintLabel = sprintPhase === 'estimating' ? 'Sprints 🃏' : sprintPhase === 'active' ? 'Sprints 🔴' : sprintPhase === 'retro' ? 'Sprints ✓' : 'Sprints';
   const TABS = [
     { id:'planning',    label:'📋 Planning' },
     { id:'sprints',     label:`🏃 ${sprintLabel}`, highlight: sprintPhase !== 'idle' },
@@ -390,14 +567,52 @@ function App() {
               <p className="results-meta">{results.backlog.length} features · fusão 40% Q + 40% S + 20% E · {ollamaStatus?.active_model || 'llama3'}</p>
             </div>
             {sprintPhase === 'idle'
-              ? <button className="btn-primary" onClick={openSprintModal}>🏃 Iniciar Sprint</button>
+              ? <button className="btn-primary" onClick={openSprintModal} disabled={selectedItems.length === 0}
+                  title={selectedItems.length === 0 ? 'Selecione ao menos uma feature' : undefined}>
+                  🏃 Iniciar Sprint ({selectedItems.length})
+                </button>
               : <div className="sprint-active-badge">Sprint ativa: <strong>{currentSprintName}</strong></div>
             }
           </div>
-          <p className="results-hint">💡 Clique em qualquer feature para ver o cálculo detalhado</p>
+
+          {sprintPhase === 'idle' && (() => {
+            const avg  = velocityInfo?.average_velocity;
+            const over = avg != null && selectedSP > avg;
+            const pct  = avg ? Math.min((selectedSP / avg) * 100, 100) : 0;
+            return (
+              <div className={`capacity-bar ${over ? 'capacity-bar--over' : ''}`}>
+                <div className="cap-head">
+                  <span className="cap-label">📦 Capacidade da Sprint</span>
+                  <span className="cap-values">
+                    <strong className="cap-sp">{selectedSP} SP</strong> selecionados
+                    <span className="cap-sep">·</span>{selectedItems.length}/{results.backlog.length} features
+                    <span className="cap-sep">·</span>
+                    {avg != null
+                      ? <>velocity média: <strong>{avg} SP</strong> ({velocityInfo.closed_sprints} sprint{velocityInfo.closed_sprints > 1 ? 's' : ''} fechada{velocityInfo.closed_sprints > 1 ? 's' : ''})</>
+                      : <span className="cap-nodata">sem sprints fechadas para calcular velocity</span>}
+                  </span>
+                </div>
+                {avg != null && (
+                  <>
+                    <div className="prog-track cap-track"><div className="prog-fill cap-fill" style={{ width:`${pct}%` }} /></div>
+                    {over && <p className="cap-warn">⚠️ Seleção excede a velocity média em {(selectedSP - avg).toFixed(1)} SP — considere remover itens de menor prioridade.</p>}
+                  </>
+                )}
+              </div>
+            );
+          })()}
+
+          <p className="results-hint">💡 Clique em qualquer feature para ver o cálculo detalhado · use os checkboxes para montar o escopo da sprint</p>
           <div className="table-wrapper">
             <table>
-              <thead><tr><th>#</th><th>Feature</th><th>Análise IA</th><th>Score</th><th title="40% Quantitativo | 40% Semântico | 20% Estratégico">Q · S · E</th><th>SP</th><th>Prioridade</th><th></th></tr></thead>
+              <thead><tr>
+                <th className="td-check">
+                  <input type="checkbox" className="row-check" disabled={sprintPhase !== 'idle'}
+                    checked={selectedRanks.size === results.backlog.length && results.backlog.length > 0}
+                    onChange={toggleSelectAll} title="Selecionar todas" />
+                </th>
+                <th>#</th><th>Feature</th><th>Análise IA</th><th>Score</th><th title="40% Quantitativo | 40% Semântico | 20% Estratégico">Q · S · E</th><th>SP</th><th>Prioridade</th><th></th>
+              </tr></thead>
               <tbody>
                 {results.backlog.map(item => {
                   const isOpen = expandedRow === item.priority_rank;
@@ -405,9 +620,14 @@ function App() {
                   const wb2 = item.wsjf_breakdown || {};
                   return (
                     <React.Fragment key={item.priority_rank}>
-                      <tr className={`result-row ${isOpen ? 'result-row--open' : ''}`}
+                      <tr className={`result-row ${isOpen ? 'result-row--open' : ''} ${!selectedRanks.has(item.priority_rank) ? 'result-row--excluded' : ''}`}
                           onClick={() => setExpandedRow(prev => prev === item.priority_rank ? null : item.priority_rank)}
                           style={{ cursor:'pointer' }}>
+                        <td className="td-check" onClick={e => e.stopPropagation()}>
+                          <input type="checkbox" className="row-check" disabled={sprintPhase !== 'idle'}
+                            checked={selectedRanks.has(item.priority_rank)}
+                            onChange={() => toggleSelected(item.priority_rank)} />
+                        </td>
                         <td><span className="rank-chip">#{item.priority_rank}</span></td>
                         <td className="td-feature"><strong>{item.title}</strong></td>
                         <td><span className="td-truncate" title={item.ai_justification}>{item.ai_justification || '—'}</span></td>
@@ -422,7 +642,7 @@ function App() {
                         <td className="expand-toggle">{isOpen ? '▲' : '▼'}</td>
                       </tr>
                       {isOpen && (
-                        <tr className="detail-row"><td colSpan="8">
+                        <tr className="detail-row"><td colSpan="9">
                           <div className="detail-panel">
                             {item.ai_justification && (
                               <div className="detail-justification">
@@ -479,23 +699,155 @@ function App() {
   // ── SPRINTS VIEW ───────────────────────────────────────────────────────────
   const fmt = (iso) => iso ? new Date(iso).toLocaleDateString('pt-BR', { day:'2-digit', month:'2-digit', year:'numeric' }) : '—';
 
+  const revealedCount = (sprintBacklog || []).filter(it => storyConsolidated(it) != null).length;
+
   const SprintsView = (
     <div className="view">
+      {/* Fase de estimativa — Planning Poker */}
+      {sprintPhase === 'estimating' && sprintBacklog && (
+        <>
+          <div className="view-header">
+            <div><h2 className="view-title">🃏 Estimativa — {currentSprintName}</h2>
+              <p className="view-sub">Planning Poker: cada membro vota o tempo em horas por história; os votos são revelados quando todos votarem</p></div>
+            {voters.length > 0 && (
+              <div className="fill-counter">
+                <span className="fill-n">{revealedCount}</span>
+                <span className="fill-sep">/</span>
+                <span className="fill-t">{sprintBacklog.length}</span>
+                <span className="fill-lbl">histórias reveladas</span>
+              </div>
+            )}
+          </div>
+
+          {voters.length === 0 ? (
+            <div className="est-setup">
+              <h3>Quem participa da votação?</h3>
+              <p className="est-setup-sub">Defina de 2 a 8 votantes. Os nomes são opcionais — a votação é local, por revezamento na mesma máquina.</p>
+              <div className="est-count-row">
+                <label className="inp-label">NÚMERO DE VOTANTES</label>
+                <div className="sp-stepper est-count-stepper">
+                  <button className="sp-btn" onClick={() => resizeVoters(-1)}>−</button>
+                  <input type="number" className="sp-inp" value={voterNames.length} readOnly />
+                  <button className="sp-btn" onClick={() => resizeVoters(1)}>+</button>
+                </div>
+              </div>
+              <div className="est-names-grid">
+                {voterNames.map((name, i) => (
+                  <input key={i} type="text" className="sprint-name-input" value={name} placeholder={`Membro ${i + 1}`}
+                    onChange={e => setVoterNames(prev => prev.map((v, j) => j === i ? e.target.value : v))} />
+                ))}
+              </div>
+              <div className="est-setup-actions">
+                <button className="btn-outline" onClick={handleSkipEstimation}>⏭ Pular estimativa</button>
+                <button className="btn-primary" onClick={() => setVoters(voterNames.map((n, i) => n.trim() || `Membro ${i + 1}`))}>
+                  ▶ Iniciar votação
+                </button>
+              </div>
+            </div>
+          ) : (
+            <>
+              <div className="est-grid">
+                {sprintBacklog.map(item => {
+                  const rank     = item.priority_rank;
+                  const votesFor = votes[rank] || {};
+                  const allVoted = voters.every((_, i) => votesFor[i] != null);
+                  const vals     = allVoted ? voters.map((_, i) => votesFor[i]) : [];
+                  const med      = allVoted ? median(vals) : null;
+                  const minV     = allVoted ? Math.min(...vals) : null;
+                  const maxV     = allVoted ? Math.max(...vals) : null;
+                  const divergent = allVoted && (minV === 0 ? maxV > 0 : maxV / minV >= 3);
+                  return (
+                    <div key={rank} className={`est-card ${allVoted ? 'est-card--revealed' : ''} ${divergent ? 'est-card--divergent' : ''}`}>
+                      <div className="fcard-top">
+                        <div>
+                          <span className="fcard-rank">#{rank}</span>
+                          <h4 className="fcard-title">{item.title}</h4>
+                        </div>
+                        <div className="fcard-est">
+                          <span className="est-label">PLANEJADO</span>
+                          <span className="est-val">{item.effort_story_points || 0} SP</span>
+                        </div>
+                      </div>
+                      <div className="est-voters">
+                        {voters.map((name, i) => {
+                          const draftKey = `${rank}:${i}`;
+                          const voted = votesFor[i] != null;
+                          return (
+                            <div key={i} className="est-voter">
+                              <span className="est-voter-name">{name}</span>
+                              {allVoted
+                                ? <span className="est-vote-value">{votesFor[i]} h</span>
+                                : voted
+                                  ? <button className="est-voted-chip" title="Clique para alterar o voto"
+                                      onClick={() => unvote(rank, i)}>✓ votou</button>
+                                  : <div className="est-vote-row">
+                                      <input type="number" className="est-vote-inp" min="0" step="0.5" placeholder="h"
+                                        value={voteDrafts[draftKey] ?? ''}
+                                        onChange={e => setVoteDrafts(prev => ({ ...prev, [draftKey]: e.target.value }))}
+                                        onKeyDown={e => e.key === 'Enter' && castVote(rank, i)} />
+                                      <button className="est-ok-btn" onClick={() => castVote(rank, i)}
+                                        disabled={!(parseFloat(voteDrafts[draftKey]) >= 0)}>OK</button>
+                                    </div>}
+                            </div>
+                          );
+                        })}
+                      </div>
+                      {allVoted && (
+                        <div className="est-result">
+                          {divergent && (
+                            <p className="est-diverge-warn">
+                              ⚠️ Divergência alta: maior voto ({maxV} h) ≥ 3× o menor ({minV} h) — recomenda-se rediscutir a história e abrir nova rodada.
+                            </p>
+                          )}
+                          <div className="est-result-row">
+                            <div className="est-median">
+                              <span className="est-label">MEDIANA</span>
+                              <span className="est-median-val">{med} h</span>
+                            </div>
+                            <div className="est-cons-group">
+                              <label className="inp-label">ESTIMATIVA CONSOLIDADA (H)</label>
+                              <input type="number" className="est-cons-inp" min="0" step="0.5"
+                                value={consolidated[rank] ?? String(med)}
+                                onChange={e => setConsolidated(prev => ({ ...prev, [rank]: e.target.value }))} />
+                            </div>
+                            <button className="btn-outline est-revote-btn" onClick={() => handleRevote(rank)}>🔄 Nova rodada</button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+              <div className="close-bar">
+                <div className="close-bar-row">
+                  <button className="btn-outline" onClick={handleSkipEstimation}>⏭ Pular estimativa</button>
+                  <button className="btn-primary btn-lg" onClick={handleConfirmEstimates}
+                    disabled={revealedCount < sprintBacklog.length}
+                    title={revealedCount < sprintBacklog.length ? 'Todas as histórias precisam de estimativa consolidada' : undefined}>
+                    ✅ Confirmar Estimativas e Iniciar Execução
+                  </button>
+                </div>
+              </div>
+            </>
+          )}
+        </>
+      )}
+
       {/* Sprint ativa — gestão */}
-      {sprintPhase === 'active' && results && (
+      {sprintPhase === 'active' && sprintBacklog && (
         <>
           <div className="view-header">
             <div><h2 className="view-title">Sprint Ativa: {currentSprintName}</h2>
               <p className="view-sub">Preencha o esforço real e o questionário ao encerrar a sprint</p></div>
             <div className="fill-counter">
-              <span className="fill-n">{(results?.backlog||[]).filter(i => retroFeedback[i.priority_rank]?.actual).length}</span>
+              <span className="fill-n">{sprintBacklog.filter(i => retroFeedback[i.priority_rank]?.actual).length}</span>
               <span className="fill-sep">/</span>
-              <span className="fill-t">{results?.backlog.length||0}</span>
+              <span className="fill-t">{sprintBacklog.length}</span>
               <span className="fill-lbl">preenchidos</span>
             </div>
           </div>
           <div className="fcard-grid">
-            {(results?.backlog||[]).map(item => (
+            {sprintBacklog.map(item => (
               <FeatureCard key={item.priority_rank} item={item}
                 feedback={retroFeedback[item.priority_rank]}
                 onFeedbackChange={handleFeedbackChange}
@@ -507,10 +859,33 @@ function App() {
               title="Log da Retrospectiva — Scrum Master IA" />
           )}
           <div className="close-bar">
-            <button className="btn-primary btn-lg" onClick={handleFinishSprint} disabled={retroLoading}>
-              {retroLoading ? <><span className="spinner" />Analisando com Ollama…</> : '🧠 Encerrar Sprint e Gerar Retrospectiva'}
+            <div className="close-bar-row">
+              <div className="end-date-group">
+                <label className="inp-label" htmlFor="sprint-end-date">DATA DE TÉRMINO (opcional)</label>
+                <input id="sprint-end-date" type="date" className="date-inp"
+                  value={sprintEndDate} max={todayLocalISO()}
+                  onChange={e => setSprintEndDate(e.target.value)} disabled={retroLoading} />
+              </div>
+              <button className="btn-primary btn-lg" onClick={handleFinishSprint} disabled={retroLoading}>
+                {retroLoading ? <><span className="spinner" />Analisando com Ollama…</> : '🧠 Encerrar Sprint e Gerar Retrospectiva'}
+              </button>
+            </div>
+            <button className="btn-cancel-sprint" onClick={() => setShowCancelModal(true)} disabled={retroLoading}>
+              ✕ Cancelar sprint
             </button>
           </div>
+
+          {showCancelModal && (
+            <div className="modal-overlay"><div className="modal-box">
+              <h3>⚠️ Cancelar a sprint "{currentSprintName}"?</h3>
+              <p>A sprint será marcada como <strong>cancelada</strong>: sem retrospectiva, sem aprendizado de IA
+                 e fora do cálculo de velocity. Esta ação não pode ser desfeita.</p>
+              <div className="modal-actions">
+                <button className="btn-outline" onClick={() => setShowCancelModal(false)}>Voltar</button>
+                <button className="btn-danger" onClick={handleCancelSprint}>Cancelar Sprint</button>
+              </div>
+            </div></div>
+          )}
         </>
       )}
 

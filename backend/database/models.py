@@ -8,10 +8,11 @@ class Sprint(Base):
     __tablename__ = "sprints"
     id           = Column(Integer, primary_key=True, index=True)
     name         = Column(String, default="Nova Sprint")
-    status       = Column(String, default="planning")   # planning | active | closed
+    status       = Column(String, default="planning")   # planning | active | closed | cancelled
     ai_learnings = Column(Text, nullable=True)
     created_at   = Column(DateTime, default=datetime.utcnow)
     started_at   = Column(DateTime, nullable=True)
+    estimated_at = Column(DateTime, nullable=True)   # quando a sessão de estimativa foi concluída (ou pulada)
     ended_at     = Column(DateTime, nullable=True)
     features     = relationship("Feature", back_populates="sprint")
 
@@ -23,6 +24,8 @@ class Feature(Base):
     description           = Column(Text)
     estimated_effort      = Column(Float)
     actual_effort         = Column(Float, nullable=True)
+    estimated_hours_team  = Column(Float, nullable=True)   # mediana da votação (Planning Poker)
+    actual_hours          = Column(Float, nullable=True)
     team_feedback         = Column(Text, nullable=True)
     final_priority_score  = Column(Float, nullable=True)
     priority_rank         = Column(Integer, nullable=True)

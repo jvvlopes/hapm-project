@@ -30,10 +30,22 @@ app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], all
 class FeatureFeedback(BaseModel):
     feature_id:    int
     actual_effort: float = 0.0
+    actual_hours:  Optional[float] = None
     team_feedback: Optional[str] = "Sem feedback."
+
+class FeatureEstimate(BaseModel):
+    feature_id:           int
+    estimated_hours_team: Optional[float] = None
+
+class EstimatesRequest(BaseModel):
+    estimates: List[FeatureEstimate]   # lista vazia = sessão de estimativa pulada
 
 class ContextUpdate(BaseModel):
     content: str
+
+class RetroRequest(BaseModel):
+    feedback: List[FeatureFeedback]
+    ended_at: Optional[str] = None   # "YYYY-MM-DD" — permite datas retroativas em demonstrações
 
 class CreateSprintRequest(BaseModel):
     sprint_name:          Optional[str]  = None
@@ -179,7 +191,10 @@ async def upload_file(file: UploadFile = File(...)):
 
 @app.post("/sprints/create", tags=["Sprint"])
 async def create_sprint(data: CreateSprintRequest, db: Session = Depends(get_db)):
-    """Cria sprint com nome customizável. Bloqueia se já houver uma sprint ativa."""
+    """Cria sprint apenas com os itens selecionados pelo time. Bloqueia se já houver uma sprint ativa."""
+    if not data.backlog:
+        raise HTTPException(400, "Selecione ao menos uma feature para iniciar a sprint.")
+
     active = db.query(Sprint).filter(Sprint.status == "active").first()
     if active:
         raise HTTPException(409, f"Sprint ativa já existe: '{active.name}' (#{active.id}). Encerre antes de criar uma nova.")
@@ -209,17 +224,25 @@ async def create_sprint(data: CreateSprintRequest, db: Session = Depends(get_db)
 
 
 @app.post("/sprints/{sprint_id}/retrospective", tags=["Sprint"])
-async def close_sprint_retro(sprint_id: int, feedback_data: List[FeatureFeedback], db: Session = Depends(get_db)):
+async def close_sprint_retro(sprint_id: int, data: RetroRequest, db: Session = Depends(get_db)):
     """Fecha a sprint com SSE streaming — emite logs do processamento em tempo real."""
     sprint = db.query(Sprint).filter(Sprint.id == sprint_id).first()
     if not sprint:
         raise HTTPException(404, "Sprint não encontrada.")
 
+    ended_at = datetime.utcnow()
+    if data.ended_at:
+        try:
+            ended_at = datetime.fromisoformat(data.ended_at)
+        except ValueError:
+            raise HTTPException(400, f"Data de término inválida: '{data.ended_at}'. Use o formato YYYY-MM-DD.")
+
     sprint_features = []
-    for fb in feedback_data:
+    for fb in data.feedback:
         feature = db.query(Feature).filter(Feature.id == fb.feature_id).first()
         if feature:
             feature.actual_effort = fb.actual_effort
+            feature.actual_hours  = fb.actual_hours
             feature.team_feedback = fb.team_feedback
             sprint_features.append({"title":feature.title,"estimated":feature.estimated_effort,
                                      "actual":feature.actual_effort,"feedback":feature.team_feedback})
@@ -252,7 +275,7 @@ async def close_sprint_retro(sprint_id: int, feedback_data: List[FeatureFeedback
         retro = await analyze_sprint_retro(sprint_features)
 
         sprint.status      = "closed"
-        sprint.ended_at    = datetime.utcnow()
+        sprint.ended_at    = ended_at
         sprint.ai_learnings = retro.get("ai_learnings_for_next_sprint", "")
         db.commit()
         logger.info(f"Sprint #{sprint_id} fechada. Lição: '{sprint.ai_learnings[:80]}'")
@@ -260,6 +283,58 @@ async def close_sprint_retro(sprint_id: int, feedback_data: List[FeatureFeedback
 
     return StreamingResponse(retro_stream(), media_type="text/event-stream",
                              headers={"Cache-Control":"no-cache","X-Accel-Buffering":"no"})
+
+
+@app.put("/sprints/{sprint_id}/estimates", tags=["Sprint"])
+async def save_sprint_estimates(sprint_id: int, data: EstimatesRequest, db: Session = Depends(get_db)):
+    """Persiste as estimativas de horas do Planning Poker e marca a sessão como concluída.
+    Lista vazia = estimativa pulada (a sprint avança para execução mesmo assim)."""
+    sprint = db.query(Sprint).filter(Sprint.id == sprint_id).first()
+    if not sprint:
+        raise HTTPException(404, "Sprint não encontrada.")
+    if sprint.status != "active":
+        raise HTTPException(409, f"Estimativas só podem ser registradas em sprint ativa (status atual: '{sprint.status}').")
+
+    updated = 0
+    for est in data.estimates:
+        feature = db.query(Feature).filter(Feature.id == est.feature_id, Feature.sprint_id == sprint_id).first()
+        if feature and est.estimated_hours_team is not None:
+            feature.estimated_hours_team = float(est.estimated_hours_team)
+            updated += 1
+
+    sprint.estimated_at = datetime.utcnow()
+    db.commit()
+    skipped = len(data.estimates) == 0
+    logger.info(f"Sprint #{sprint_id}: estimativas {'puladas' if skipped else f'salvas ({updated} features)'}.")
+    return {"message": "Sessão de estimativa pulada." if skipped else f"Estimativas salvas para {updated} feature(s).",
+            "updated": updated, "skipped": skipped}
+
+
+@app.post("/sprints/{sprint_id}/cancel", tags=["Sprint"])
+async def cancel_sprint(sprint_id: int, db: Session = Depends(get_db)):
+    """Cancela a sprint ativa: sem retrospectiva, sem aprendizado e fora do cálculo de velocity."""
+    sprint = db.query(Sprint).filter(Sprint.id == sprint_id).first()
+    if not sprint:
+        raise HTTPException(404, "Sprint não encontrada.")
+    if sprint.status != "active":
+        raise HTTPException(409, f"Apenas sprints ativas podem ser canceladas (status atual: '{sprint.status}').")
+
+    sprint.status   = "cancelled"
+    sprint.ended_at = datetime.utcnow()
+    db.commit()
+    logger.info(f"Sprint '{sprint.name}' (#{sprint.id}) cancelada.")
+    return {"message": "Sprint cancelada.", "sprint_id": sprint.id}
+
+
+@app.get("/sprints/velocity", tags=["Sprint"])
+async def get_velocity(db: Session = Depends(get_db)):
+    """Velocity média (soma de SP planejados por sprint) considerando apenas sprints fechadas."""
+    closed = db.query(Sprint).filter(Sprint.status == "closed").order_by(Sprint.id).all()
+    per_sprint = [{"sprint_id": s.id, "name": s.name,
+                   "total_story_points": round(sum(f.estimated_effort or 0 for f in s.features), 1)}
+                  for s in closed]
+    avg = round(sum(p["total_story_points"] for p in per_sprint) / len(per_sprint), 1) if per_sprint else None
+    return {"closed_sprints": len(per_sprint), "average_velocity": avg, "per_sprint": per_sprint}
 
 
 @app.get("/sprints", tags=["Sprint"])
@@ -283,10 +358,12 @@ async def get_sprint_features(sprint_id: int, db: Session = Depends(get_db)):
         "sprint": {"id":sprint.id,"name":sprint.name,"status":sprint.status,
                    "ai_learnings":sprint.ai_learnings,
                    "started_at":sprint.started_at.isoformat() if sprint.started_at else None,
+                   "estimated_at":sprint.estimated_at.isoformat() if sprint.estimated_at else None,
                    "ended_at":  sprint.ended_at.isoformat()   if sprint.ended_at   else None},
         "features": [{"id":f.id,"title":f.title,"priority_rank":f.priority_rank,
                       "priority_category":f.priority_category,"final_priority_score":f.final_priority_score,
                       "estimated_effort":f.estimated_effort,"actual_effort":f.actual_effort,
+                      "estimated_hours_team":f.estimated_hours_team,"actual_hours":f.actual_hours,
                       "team_feedback":f.team_feedback,
                       "delta_pct": round(((f.actual_effort-f.estimated_effort)/f.estimated_effort)*100,1)
                                    if f.actual_effort and f.estimated_effort else None}

@@ -334,9 +334,91 @@ async def get_dashboard(db: Session = Depends(get_db)):
 
 # ─── Priorizações salvas (drafts) ─────────────────────────────────────────────
 
+LEFTOVER_NAME = "Backlog Global — pendentes"
+
+
+def _get_global_leftover(db: Session):
+    return db.query(Prioritization).filter(Prioritization.origin == "leftover").first()
+
+
+def _rerank(items: list) -> list:
+    """Ranks precisam ser únicos no draft (o frontend usa priority_rank como chave/seleção)."""
+    for idx, it in enumerate(items):
+        it["priority_rank"] = idx + 1
+    return items
+
+
+def _append_to_global_leftover(db: Session, items: list, source_name: str, weight_conf=None):
+    """Anexa itens ao backlog global único (criando-o se não existir). Marca a análise como
+    não-unificada quando mistura rodadas de Min-Max distintas (scores não comparáveis)."""
+    for it in items:
+        it.setdefault("source_name", source_name)
+
+    glob = _get_global_leftover(db)
+    if glob:
+        try:
+            gfull = json.loads(glob.result_json)
+            gitems = gfull.get("backlog", [])
+        except (json.JSONDecodeError, TypeError):
+            gfull, gitems = {}, []
+        gitems.extend(items)
+        gfull["backlog"] = _rerank(gitems)
+        gfull["unified_analysis"] = False   # rodadas diferentes → repriorizar para unificar
+        glob.result_json = json.dumps(gfull, ensure_ascii=False)
+        logger.info(f"Backlog global: +{len(items)} item(ns) de '{source_name}' (total {len(gitems)}).")
+    else:
+        payload = {"backlog": _rerank(items), "unified_analysis": True}
+        if weight_conf:
+            payload["weight_configuration"] = weight_conf
+        db.add(Prioritization(name=LEFTOVER_NAME, filename=None,
+                              result_json=json.dumps(payload, ensure_ascii=False),
+                              status="draft", origin="leftover"))
+        logger.info(f"Backlog global criado com {len(items)} item(ns) de '{source_name}'.")
+
+
+def _migrate_leftover_drafts():
+    """Migração leve: funde múltiplos drafts leftover antigos ('Backlog restante — X') no
+    backlog global único, inferindo source_name do nome antigo. Idempotente."""
+    db = SessionLocal()
+    try:
+        leftovers = (db.query(Prioritization).filter(Prioritization.origin == "leftover")
+                       .order_by(Prioritization.id).all())
+        if not leftovers or (len(leftovers) == 1 and leftovers[0].name == LEFTOVER_NAME):
+            return
+        prefix = "Backlog restante — "
+        merged, weight_conf = [], None
+        for p in leftovers:
+            try:
+                full = json.loads(p.result_json)
+                items = full.get("backlog", [])
+            except (json.JSONDecodeError, TypeError):
+                items = []
+            weight_conf = weight_conf or (full.get("weight_configuration") if isinstance(full, dict) else None)
+            source = p.name[len(prefix):] if p.name.startswith(prefix) else p.name
+            for it in items:
+                it.setdefault("source_name", source)
+            merged.extend(items)
+        target = leftovers[0]
+        target.name = LEFTOVER_NAME
+        payload = {"backlog": _rerank(merged), "unified_analysis": len(leftovers) == 1}
+        if weight_conf:
+            payload["weight_configuration"] = weight_conf
+        target.result_json = json.dumps(payload, ensure_ascii=False)
+        for p in leftovers[1:]:
+            db.delete(p)
+        db.commit()
+        logger.info(f"Migração: {len(leftovers)} draft(s) leftover fundidos no backlog global ({len(merged)} itens).")
+    finally:
+        db.close()
+
+
+_migrate_leftover_drafts()
+
+
 @app.get("/prioritizations", tags=["Priorização"])
 async def list_prioritizations(db: Session = Depends(get_db)):
     prios = db.query(Prioritization).order_by(Prioritization.id.desc()).all()
+    prios.sort(key=lambda p: 0 if p.origin == "leftover" else 1)   # backlog global sempre no topo
     out = []
     for p in prios:
         try:
@@ -396,9 +478,10 @@ async def reprioritize(prio_id: int, db: Session = Depends(get_db)):
         semantic_engine._RESPONSE_CACHE.pop(key, None)
 
     def persist_in_place(result):
+        result["unified_analysis"] = True   # pipeline rodou sobre o conjunto todo — scores comparáveis
         p.result_json = json.dumps(result, ensure_ascii=False)
         db.commit()
-        logger.info(f"Priorização #{p.id} ('{p.name}') repriorizada com contexto atual.")
+        logger.info(f"Priorização #{p.id} ('{p.name}') repriorizada com contexto atual (análise unificada).")
         return p.id
 
     logger.info(f"Repriorizando '{p.name}' (#{p.id}) — {len(items)} itens, sem novo xlsx.")
@@ -450,23 +533,31 @@ async def create_sprint(data: CreateSprintRequest, db: Session = Depends(get_db)
     if data.prioritization_id:
         prio = db.query(Prioritization).filter(Prioritization.id == data.prioritization_id).first()
         if prio:
-            prio.status = "promoted"
-            prio.sprint_id = new_sprint.id
-
-            # Itens não selecionados viram um novo draft "Backlog restante" — nada do ranking se perde
             try:
                 full = json.loads(prio.result_json)
                 all_items = full.get("backlog", [])
             except (json.JSONDecodeError, TypeError):
                 full, all_items = {}, []
             selected_ranks = {item.get("priority_rank") for item in data.backlog}
-            leftover = [it for it in all_items if it.get("priority_rank") not in selected_ranks]
-            if leftover and len(leftover) < len(all_items):
-                rest = Prioritization(name=f"Backlog restante — {prio.name}", filename=prio.filename,
-                                      result_json=json.dumps({**full, "backlog": leftover}, ensure_ascii=False),
-                                      status="draft", origin="leftover")
-                db.add(rest)
-                logger.info(f"Backlog restante criado com {len(leftover)} item(ns) a partir da priorização #{prio.id}.")
+            leftover_items = [it for it in all_items if it.get("priority_rank") not in selected_ranks]
+
+            if prio.origin == "leftover":
+                # Backlog global: selecionados saem, restantes ficam — ele NUNCA vira promoted
+                # (segue como o único leftover); vazio após promoção total → excluído
+                if leftover_items:
+                    full["backlog"] = leftover_items
+                    prio.result_json = json.dumps(full, ensure_ascii=False)
+                    logger.info(f"Backlog global: {len(selected_ranks)} item(ns) promovidos, {len(leftover_items)} permanecem.")
+                else:
+                    db.delete(prio)
+                    logger.info("Backlog global esvaziado após promoção total — excluído.")
+            else:
+                prio.status = "promoted"
+                prio.sprint_id = new_sprint.id
+                # Itens não selecionados vão para o backlog global único — nada do ranking se perde
+                if leftover_items:
+                    _append_to_global_leftover(db, leftover_items, source_name=prio.name,
+                                               weight_conf=full.get("weight_configuration"))
 
     db.commit()
     logger.info(f"Sprint '{name}' (#{new_sprint.id}) criada com {len(feature_map)} features.")

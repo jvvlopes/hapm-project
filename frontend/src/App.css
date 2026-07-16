@@ -388,6 +388,24 @@ body.dark .pz-reprio-btn:hover:not(:disabled) { border-color: #a78bfa; color: #a
 .live-banner:hover { background: var(--primary-light); animation: none; }
 .live-banner--done { border-color: var(--success); color: var(--success); animation: none; }
 
+/* Backlog global de pendências */
+.pz-item--global {
+  border-left: 4px solid var(--warning);
+  background: linear-gradient(90deg, rgba(245,158,11,.06), transparent 40%), var(--surface);
+}
+.pz-src-chip {
+  display: inline-block; margin-left: 8px; padding: 1px 8px;
+  background: var(--surface-2); border: 1px solid var(--border);
+  border-radius: 20px; font-size: .68rem; font-weight: 600; color: var(--text-3);
+  white-space: nowrap; vertical-align: middle;
+}
+.mixed-warn {
+  display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap;
+  background: rgba(245,158,11,.08); border: 1px solid rgba(245,158,11,.45);
+  border-radius: var(--radius-md); padding: .75rem 1rem;
+  font-size: .84rem; font-weight: 600; color: var(--warning); line-height: 1.5;
+}
+
 .promoted-note {
   display: flex; align-items: center; gap: 6px;
   font-size: .85rem; font-weight: 600; color: var(--text-2);

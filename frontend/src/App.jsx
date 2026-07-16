@@ -512,10 +512,8 @@ function App() {
       setCurrentSprintId(data.sprint_id); setCurrentSprintName(data.sprint_name);
       setSprintBacklog(backlogToSend);
       const map = {}; (data.feature_map || []).forEach(f => { map[f.title] = f.db_id; }); setFeatureMap(map);
-      if (currentPrioritizationId) {
-        setPrioritizations(prev => prev.map(p =>
-          p.id === currentPrioritizationId ? { ...p, status: 'promoted', sprint_id: data.sprint_id } : p));
-      }
+      // Refetch em vez de update otimista: o backlog global encolhe/some ao ser promovido, não vira 'promoted'
+      fetchPrioritizations();
       resetEstimationSession();
       setSprintPhase('estimating'); setActiveTab('sprints');
     } catch { alert('Erro ao criar Sprint.'); }
@@ -820,6 +818,10 @@ function App() {
   const viewedPrio     = prioritizations.find(p => p.id === currentPrioritizationId);
   const viewedPromoted = viewedPrio?.status === 'promoted';
 
+  // Backlog global com itens de 2+ origens sem análise unificada → scores de rodadas Min-Max distintas
+  const distinctSources = new Set((results?.backlog || []).map(i => i.source_name).filter(Boolean));
+  const mixedOrigins    = distinctSources.size >= 2 && !results?.unified_analysis;
+
   // ── PLANNING VIEW ──────────────────────────────────────────────────────────
   const PlanningView = (
     <div className="view">
@@ -864,7 +866,7 @@ function App() {
               const isRunning = loading && liveRun?.prioId === p.id;
               return (
               <div key={p.id}
-                className={`pz-item ${currentPrioritizationId === p.id ? 'pz-item--open' : ''} ${isRunning ? 'pz-item--running' : ''}`}
+                className={`pz-item ${currentPrioritizationId === p.id ? 'pz-item--open' : ''} ${isRunning ? 'pz-item--running' : ''} ${p.origin === 'leftover' ? 'pz-item--global' : ''}`}
                 onClick={() => isRunning ? returnToLive() : loadPrioritization(p.id)}>
                 <div className="pz-main">
                   {editingPrioId === p.id
@@ -873,8 +875,8 @@ function App() {
                         onChange={e => setEditingPrioName(e.target.value)}
                         onBlur={commitRenamePrio}
                         onKeyDown={e => { if (e.key === 'Enter') commitRenamePrio(); if (e.key === 'Escape') setEditingPrioId(null); }} />
-                    : <span className="pz-name">{p.name}</span>}
-                  <span className="pz-meta">{p.filename || 'sem arquivo'} · {fmt(p.created_at)} · {p.item_count} {p.item_count === 1 ? 'item' : 'itens'}{isRunning ? ' · repriorizando…' : ''}</span>
+                    : <span className="pz-name">{p.origin === 'leftover' ? '📦 ' : ''}{p.name}</span>}
+                  <span className="pz-meta">{p.origin === 'leftover' ? 'pendências acumuladas de promoções parciais' : (p.filename || 'sem arquivo')} · {fmt(p.created_at)} · {p.item_count} {p.item_count === 1 ? 'item' : 'itens'}{isRunning ? ' · repriorizando…' : ''}</span>
                 </div>
                 <div className="pz-actions" onClick={e => e.stopPropagation()}>
                   {isRunning
@@ -934,6 +936,15 @@ function App() {
                 </button>}
           </div>
 
+          {mixedOrigins && (
+            <div className="mixed-warn">
+              <span>⚠️ Itens de priorizações diferentes — os scores não são diretamente comparáveis. Repriorize com IA para unificar a análise.</span>
+              {viewedPrio?.origin === 'leftover' && !loading && (
+                <button className="pz-reprio-btn" onClick={() => handleReprioritize(viewedPrio)}>🔄 Repriorizar com IA</button>
+              )}
+            </div>
+          )}
+
           {sprintPhase === 'idle' && !viewedPromoted && (() => {
             const avg  = velocityInfo?.average_velocity;
             const over = avg != null && selectedSP > avg;
@@ -990,7 +1001,8 @@ function App() {
                             onChange={() => toggleSelected(item.priority_rank)} />
                         </td>
                         <td><span className="rank-chip">#{item.priority_rank}</span></td>
-                        <td className="td-feature"><strong>{item.title}</strong></td>
+                        <td className="td-feature"><strong>{item.title}</strong>
+                          {item.source_name && <span className="pz-src-chip" title={`Origem: ${item.source_name}`}>{item.source_name}</span>}</td>
                         <td><span className="td-truncate" title={item.ai_justification}>{item.ai_justification || '—'}</span></td>
                         <td><strong className="score-val">{item.final_priority_score}</strong></td>
                         <td><div className="score-pills">

@@ -23,6 +23,7 @@ class Prioritization(Base):
     filename    = Column(String, nullable=True)
     result_json = Column(Text)                           # resultado completo da fusão (backlog + scores + breakdowns)
     status      = Column(String, default="draft")        # draft | promoted
+    origin      = Column(String, default="upload")       # upload | leftover (restante de promoção parcial)
     sprint_id   = Column(Integer, ForeignKey("sprints.id"), nullable=True)
     created_at  = Column(DateTime, default=datetime.utcnow)
 

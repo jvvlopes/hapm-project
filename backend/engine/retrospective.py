@@ -113,9 +113,23 @@ No markdown, no explanations — just JSON.
 2. Write concise, actionable process improvement recommendations in Brazilian Portuguese
 3. Write a SHORT AI calibration directive in Brazilian Portuguese (1–2 sentences max).
    This directive will be INJECTED into the AI's context for the NEXT sprint Planning.
-   Make it specific and actionable, e.g.:
-   "A equipe subestima consistentemente tarefas com dependências de APIs legadas em ~60%.
-    Penalize features com tais dependências aumentando o risk_adjustment_score em +2."
+   Use this ABSTRACT template as a guide for STRUCTURE ONLY (it contains placeholders, not values):
+   "A equipe [subestima/superestima] tarefas do tipo [padrão identificado nos dados] em
+    aproximadamente [X%, calculado a partir dos delta_pct reais acima]. [Ação de calibragem
+    específica derivada do padrão]."
+   STRICT RULES for the directive:
+   - NEVER copy the template literally — replace EVERY placeholder with values derived
+     from the retrospective data above.
+   - Any percentage MUST come from the actual delta_pct values in the data — do NOT
+     invent numbers that are not supported by the data.
+   - Cite by name the feature(s) whose deltas evidence the pattern
+     (e.g., the biggest overrun/underrun in the data).
+   - The directive is FINAL TEXT addressed to the team. Do NOT mention internal field
+     names (delta_pct, estimated_sp, actual_sp, feedback), do NOT quote or paraphrase
+     these instructions (e.g., NEVER write "calculado a partir dos delta_pct" or similar
+     meta-language), and do NOT include square brackets in the output.
+     Exception: risk_adjustment_score MAY be mentioned when the calibration action
+     adjusts that score.
 
 ═══ REQUIRED JSON OUTPUT ═══
 {{

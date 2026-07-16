@@ -23,8 +23,9 @@ Combina 3 motores: Quantitativo (RICE + WSJF + Valor/Esforço, normalização Mi
 - `engine/context_injector.py` — concatena contexto estratégico + TODAS as diretrizes de sprints fechadas
 - `utils/data_parser.py` — parser do xlsx com mapa de sinônimos de colunas; SEM heurísticas de detecção de linha (já causou bug com falso positivo)
 - `utils/ollama_client.py` — cliente centralizado com retry/backoff e `safe_parse_json` (3 estratégias)
-- `database/models.py` — Sprint (name, status planning|active|closed|cancelled, ai_learnings, created/started/estimated/ended_at), Feature (efforts, feedback, scores, estimated_hours_team, suggested_hours_ai, actual_hours) e Prioritization (name, filename, result_json, status draft|promoted, sprint_id nullable)
-- Priorizações são persistidas automaticamente como draft ao final do `/upload-and-prioritize` (evento `complete` traz `prioritization_id`). CRUD em `/prioritizations` (GET lista/detalhe, PATCH rename, DELETE). `POST /sprints/create` aceita `prioritization_id` opcional e marca o draft como `promoted` com o `sprint_id`.
+- `database/models.py` — Sprint (name, status planning|active|closed|cancelled, ai_learnings, created/started/estimated/ended_at), Feature (efforts, feedback, scores, estimated_hours_team, suggested_hours_ai, actual_hours) e Prioritization (name, filename, result_json, status draft|promoted, origin upload|leftover, sprint_id nullable)
+- Priorizações são persistidas automaticamente como draft ao final do `/upload-and-prioritize` (evento `complete` traz `prioritization_id`). CRUD em `/prioritizations` (GET lista/detalhe, PATCH rename, DELETE). `POST /sprints/create` aceita `prioritization_id` opcional e marca o draft como `promoted` com o `sprint_id`; itens NÃO selecionados viram automaticamente um draft `origin=leftover` ("Backlog restante — {nome}") — não criado se todos foram selecionados.
+- `POST /prioritizations/{id}/reprioritize` (SSE, 409 se promovida): reexecuta o pipeline completo sobre os itens armazenados com contexto/diretrizes ATUAIS, salvando no próprio draft. Invalida o cache semântico dos itens antes (senão a reanálise usaria o contexto antigo). Upload e reprioritize compartilham `_prioritization_pipeline(items, persist_fn)`.
 - Retro (`POST /sprints/{id}/retrospective`) recebe `{feedback: [...], ended_at?: "YYYY-MM-DD"}` (data retroativa opcional). `POST /sprints/{id}/cancel` cancela sem retro/aprendizado; canceladas ficam fora da velocity e o bloqueio 409 considera só `active`.
 
 ## Estrutura do frontend
@@ -35,7 +36,8 @@ Combina 3 motores: Quantitativo (RICE + WSJF + Valor/Esforço, normalização Mi
 - SSE consumido com `fetch` + `ReadableStream` (não EventSource, pois é POST)
 - Sprint ativa é recuperável após reload: `recoverActiveSprint()` (mount + aba Sprints) reconstrói `sprintBacklog`/`featureMap` a partir de `GET /sprints/{id}/features` — a tela de gestão NÃO pode depender de estado exclusivo da aba Planning
 - Fases da sprint no frontend: `idle → estimating (Planning Poker) → active (execução) → retro`. A recuperação decide entre `estimating`/`active` via `sprint.estimated_at`; votos/votantes vivem só no React (reload em meio à votação recomeça a sessão, por design)
-- Aba Planning lista "Priorizações salvas" (drafts): clicar reabre o resultado na tabela (checkboxes + painéis) mesmo após reload; com sprint ativa o botão Iniciar Sprint fica desabilitado com tooltip explicando que o draft não se perde
+- Aba Planning lista "Priorizações salvas" (drafts): clicar reabre o resultado na tabela (checkboxes + painéis) mesmo após reload; com sprint ativa o botão Iniciar Sprint fica desabilitado com tooltip explicando que o draft não se perde. Draft `promoted` não mostra Iniciar Sprint (só badge + link); drafts `leftover` têm botão "🔄 Repriorizar com IA"
+- Execução de priorização é independente da visualização: estados `liveRun`/`viewingLive` (+ `viewingLiveRef` para o loop SSE, que leria closure obsoleto). Abrir um draft durante execução esconde o log ao vivo e mostra banner flutuante clicável (⏳ progresso → ✅ concluída); o item em execução aparece na lista com badge pulsante "executando"
 
 ## Regras críticas (aprendidas a caminho)
 1. **Schema mudou → deletar `backend/hapm_agile.db`** antes de reiniciar. SQLAlchemy só cria tabelas, não migra colunas. Sempre avisar o usuário quando uma mudança em `models.py` exigir isso.
@@ -45,6 +47,7 @@ Combina 3 motores: Quantitativo (RICE + WSJF + Valor/Esforço, normalização Mi
 5. Não introduzir dependência de nuvem: privacidade via IA 100% local é pilar do TCC.
 6. UI em português brasileiro; código (variáveis/funções) em inglês.
 7. Commits na branch `develop`, mensagens em inglês estilo conventional commits (`feat:`, `fix:`).
+8. Em prompts para o Ollama, NUNCA usar exemplos com números concretos — o llama3 papagueia o exemplo verbatim em vez de derivar dos dados (já aconteceu na diretriz de calibragem da retro). Usar templates abstratos com placeholders + regra explícita de nunca copiar literalmente e de usar os valores reais fornecidos.
 
 ## Roadmap atual (ordem de implementação)
 1. ✅ **Seleção de subconjunto para sprint** (implementado): checkboxes no ranking priorizado + indicador de capacidade (soma SP selecionados vs velocity média via `GET /sprints/velocity`). O frontend envia apenas os itens selecionados; `POST /sprints/create` rejeita backlog vazio (400). Estado `sprintBacklog` guarda o subconjunto da sprint ativa (retro usa ele, não `results.backlog`).

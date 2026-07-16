@@ -360,6 +360,44 @@ body.dark .pz-badge--promoted { color: var(--success); }
 .pz-icon-btn:hover { border-color: var(--primary); }
 .pz-icon-btn--danger:hover { border-color: var(--danger); }
 
+/* Execução ao vivo (upload/repriorização) */
+@keyframes pulse-badge { 0%, 100% { opacity: 1; } 50% { opacity: .5; } }
+.pz-badge--running {
+  background: rgba(37,99,235,.12); color: var(--primary);
+  animation: pulse-badge 1.6s ease-in-out infinite;
+}
+.pz-item--running { border-color: var(--primary); border-style: dashed; }
+.pz-reprio-btn {
+  padding: 5px 10px; border: 1px solid var(--border); border-radius: 20px;
+  background: transparent; color: var(--text-2);
+  font-size: .72rem; font-weight: 700; cursor: pointer; white-space: nowrap;
+  transition: color .15s, border-color .15s;
+}
+.pz-reprio-btn:hover:not(:disabled) { border-color: #7c3aed; color: #7c3aed; }
+body.dark .pz-reprio-btn:hover:not(:disabled) { border-color: #a78bfa; color: #a78bfa; }
+.pz-reprio-btn:disabled { opacity: .5; cursor: not-allowed; }
+
+.live-banner {
+  position: fixed; bottom: 1.25rem; right: 1.25rem; z-index: 900;
+  background: var(--surface); color: var(--text);
+  border: 1px solid var(--primary); border-radius: 30px;
+  padding: 10px 18px; font-size: .82rem; font-weight: 700;
+  box-shadow: var(--shadow-md); cursor: pointer;
+  animation: pulse-badge 2s ease-in-out infinite;
+}
+.live-banner:hover { background: var(--primary-light); animation: none; }
+.live-banner--done { border-color: var(--success); color: var(--success); animation: none; }
+
+.promoted-note {
+  display: flex; align-items: center; gap: 6px;
+  font-size: .85rem; font-weight: 600; color: var(--text-2);
+}
+.link-btn {
+  background: none; border: none; padding: 0;
+  color: var(--primary); font-size: .85rem; font-weight: 700;
+  cursor: pointer; text-decoration: underline;
+}
+
 /* 8. RESULTADOS ──────────────────────────────────────────────────────────── */
 .results-section { display: flex; flex-direction: column; gap: 1rem; }
 .results-header {
@@ -780,11 +818,13 @@ body.dark .sc-cancelled { color: var(--danger); }
 .ctx-desc { font-size: .82rem; color: var(--text-2); margin-bottom: .75rem; line-height: 1.5; }
 .ctx-ta {
   width: 100%; padding: 12px;
-  border: 1px solid var(--border); border-radius: var(--radius-md);
-  background: var(--bg); color: var(--text);
+  /* Light: off-white destacado do fundo da página (--bg se confundia com o fundo) */
+  border: 1px solid var(--border-strong); border-radius: var(--radius-md);
+  background: var(--surface-2); color: var(--text);
   font-family: 'JetBrains Mono', 'Fira Code', monospace;
   font-size: .82rem; line-height: 1.6; resize: vertical;
 }
+body.dark .ctx-ta { background: var(--bg); border-color: var(--border); }
 .ctx-ta:focus { outline: none; border-color: var(--primary); }
 
 /* Modal */
@@ -897,6 +937,10 @@ body.dark .vel-bar--ai { background: #a78bfa; }
 }
 .trend-badge--good { color: var(--success); border-color: rgba(16,185,129,.4); background: rgba(16,185,129,.07); }
 .trend-badge--bad  { color: var(--warning); border-color: rgba(245,158,11,.4);  background: rgba(245,158,11,.07); }
+.trend-sample { font-weight: 500; color: var(--text-3); }
+
+.dash-sub { font-size: .8rem; color: var(--text-3); line-height: 1.5; margin-top: -0.6rem; }
+.acc-explain { font-size: .76rem; color: var(--text-2); line-height: 1.5; }
 
 .delta-svg { width: 100%; height: auto; }
 .delta-axis { stroke: var(--border); stroke-width: 1; }
@@ -1242,6 +1286,8 @@ body.dark .fusion-formula .fe { color: var(--success); }
 }
 .retro-opt:hover             { border-color: var(--primary); color: var(--primary); }
 .retro-opt--selected         { background: var(--primary); color: #fff; border-color: var(--primary); }
+/* Selecionada no hover: manter texto branco, só escurecer o fundo (senão herda azul-sobre-azul) */
+.retro-opt--selected:hover   { background: var(--primary-hover); color: #fff; border-color: var(--primary-hover); }
 
 /* ─── LOG PANEL — RETRO ───────────────────────────────────────────────────────── */
 .log-line.log-analyzing .log-msg { color: #f0b429; }

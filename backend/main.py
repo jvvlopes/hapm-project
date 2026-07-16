@@ -207,38 +207,44 @@ async def reset_database(confirm: str = Query("")):
 
 # ─── Priorização com SSE ──────────────────────────────────────────────────────
 
+async def _prioritization_pipeline(backlog_items: list, persist_result):
+    """Pipeline completo (semântico → quantitativo → fusão) como stream SSE.
+    `persist_result(result) -> prioritization_id` decide onde salvar (draft novo ou existente)."""
+    def emit(d): return f"data: {json.dumps(d, ensure_ascii=False)}\n\n"
+    system_data = {"weight_configuration": load_weights(), "backlog": backlog_items}
+    total = len(backlog_items)
+    yield emit({"type": "start", "total": total})
+    for i, item in enumerate(system_data["backlog"]):
+        title = item.get("title", f"Feature {i+1}")
+        yield emit({"type": "analyzing", "current": i+1, "total": total, "feature": title})
+        ai_data = await evaluate_semantics(item)
+        item["innovation_score"]      = ai_data.get("innovation_score",      5)
+        item["risk_adjustment_score"] = ai_data.get("risk_adjustment_score", 5)
+        item["semantic_value_score"]  = ai_data.get("semantic_value_score",  5)
+        item["ai_justification"]      = ai_data.get("ai_justification",      "")
+        imputed_list = []
+        for metric, value in ai_data.get("imputed_metrics", {}).items():
+            if item.get(metric) is None:
+                item[metric] = value
+                imputed_list.append({"key": metric, "value": value})
+        yield emit({"type":"feature_done","current":i+1,"total":total,"feature":title,
+                    "scores":{"innovation":item["innovation_score"],"risk":item["risk_adjustment_score"],"value":item["semantic_value_score"]},
+                    "justification":item["ai_justification"],"imputed":imputed_list})
+    yield emit({"type":"step","message":"Calculando RICE, WSJF e Value/Effort (motor quantitativo)…"})
+    system_data["backlog"] = process_quantitative(system_data["backlog"])
+    w = system_data["weight_configuration"]
+    yield emit({"type":"step","message":f"Aplicando fusão híbrida {round(w['quantitative_weight']*100)}/{round(w['semantic_weight']*100)}/{round(w['strategic_weight']*100)} com normalização Min-Max…"})
+    result = fuse_scores(system_data)
+    prio_id = persist_result(result)
+    yield emit({"type":"complete","result":result,"prioritization_id":prio_id})
+
+
 @app.post("/upload-and-prioritize", tags=["Priorização"])
 async def upload_file(file: UploadFile = File(...)):
     logger.info(f"Upload: '{file.filename}'")
     backlog_items = excel_to_canonical_json(file.file)
 
-    async def event_stream():
-        system_data = {"weight_configuration": load_weights(), "backlog": backlog_items}
-        total = len(backlog_items)
-        def emit(d): return f"data: {json.dumps(d, ensure_ascii=False)}\n\n"
-        yield emit({"type": "start", "total": total})
-        for i, item in enumerate(system_data["backlog"]):
-            title = item.get("title", f"Feature {i+1}")
-            yield emit({"type": "analyzing", "current": i+1, "total": total, "feature": title})
-            ai_data = await evaluate_semantics(item)
-            item["innovation_score"]      = ai_data.get("innovation_score",      5)
-            item["risk_adjustment_score"] = ai_data.get("risk_adjustment_score", 5)
-            item["semantic_value_score"]  = ai_data.get("semantic_value_score",  5)
-            item["ai_justification"]      = ai_data.get("ai_justification",      "")
-            imputed_list = []
-            for metric, value in ai_data.get("imputed_metrics", {}).items():
-                if item.get(metric) is None:
-                    item[metric] = value
-                    imputed_list.append({"key": metric, "value": value})
-            yield emit({"type":"feature_done","current":i+1,"total":total,"feature":title,
-                        "scores":{"innovation":item["innovation_score"],"risk":item["risk_adjustment_score"],"value":item["semantic_value_score"]},
-                        "justification":item["ai_justification"],"imputed":imputed_list})
-        yield emit({"type":"step","message":"Calculando RICE, WSJF e Value/Effort (motor quantitativo)…"})
-        system_data["backlog"] = process_quantitative(system_data["backlog"])
-        w = system_data["weight_configuration"]
-        yield emit({"type":"step","message":f"Aplicando fusão híbrida {round(w['quantitative_weight']*100)}/{round(w['semantic_weight']*100)}/{round(w['strategic_weight']*100)} com normalização Min-Max…"})
-        result = fuse_scores(system_data)
-
+    def persist_as_new_draft(result):
         # Persiste automaticamente como rascunho — a priorização não se perde em reload nem fica presa a uma sprint
         prio_db = SessionLocal()
         try:
@@ -246,14 +252,13 @@ async def upload_file(file: UploadFile = File(...)):
             prio = Prioritization(name=default_name, filename=file.filename,
                                   result_json=json.dumps(result, ensure_ascii=False), status="draft")
             prio_db.add(prio); prio_db.commit(); prio_db.refresh(prio)
-            prio_id = prio.id
-            logger.info(f"Priorização '{default_name}' salva como rascunho (#{prio_id}).")
+            logger.info(f"Priorização '{default_name}' salva como rascunho (#{prio.id}).")
+            return prio.id
         finally:
             prio_db.close()
 
-        yield emit({"type":"complete","result":result,"prioritization_id":prio_id})
-
-    return StreamingResponse(event_stream(), media_type="text/event-stream",
+    return StreamingResponse(_prioritization_pipeline(backlog_items, persist_as_new_draft),
+                             media_type="text/event-stream",
                              headers={"Cache-Control":"no-cache","X-Accel-Buffering":"no"})
 
 # ─── Dashboard ────────────────────────────────────────────────────────────────
@@ -339,7 +344,7 @@ async def list_prioritizations(db: Session = Depends(get_db)):
         except (json.JSONDecodeError, TypeError):
             item_count = 0
         out.append({"id": p.id, "name": p.name, "filename": p.filename, "status": p.status,
-                    "item_count": item_count, "sprint_id": p.sprint_id,
+                    "origin": p.origin, "item_count": item_count, "sprint_id": p.sprint_id,
                     "created_at": p.created_at.isoformat() if p.created_at else None})
     return out
 
@@ -350,7 +355,7 @@ async def get_prioritization(prio_id: int, db: Session = Depends(get_db)):
     if not p:
         raise HTTPException(404, "Priorização não encontrada.")
     return {"id": p.id, "name": p.name, "filename": p.filename, "status": p.status,
-            "sprint_id": p.sprint_id,
+            "origin": p.origin, "sprint_id": p.sprint_id,
             "created_at": p.created_at.isoformat() if p.created_at else None,
             "result": json.loads(p.result_json)}
 
@@ -366,6 +371,40 @@ async def rename_prioritization(prio_id: int, data: PrioritizationRename, db: Se
     p.name = name
     db.commit()
     return {"message": "Priorização renomeada.", "id": p.id, "name": p.name}
+
+
+@app.post("/prioritizations/{prio_id}/reprioritize", tags=["Priorização"])
+async def reprioritize(prio_id: int, db: Session = Depends(get_db)):
+    """Reexecuta o pipeline completo (semântico + quantitativo + fusão) sobre os itens armazenados,
+    usando o contexto estratégico e as diretrizes de calibragem ATUAIS. Salva no próprio draft (SSE)."""
+    p = db.query(Prioritization).filter(Prioritization.id == prio_id).first()
+    if not p:
+        raise HTTPException(404, "Priorização não encontrada.")
+    if p.status == "promoted":
+        raise HTTPException(409, "Priorização já promovida a sprint — não pode ser repriorizada.")
+    try:
+        items = json.loads(p.result_json).get("backlog", [])
+    except (json.JSONDecodeError, TypeError):
+        raise HTTPException(400, "Resultado armazenado inválido.")
+    if not items:
+        raise HTTPException(400, "Priorização sem itens para repriorizar.")
+
+    # Invalida o cache semântico destes itens: a reanálise deve usar o contexto/diretrizes atuais
+    from engine import semantic as semantic_engine
+    for item in items:
+        key = f"{(item.get('title') or '').strip()}::{(item.get('description') or '').strip()}"
+        semantic_engine._RESPONSE_CACHE.pop(key, None)
+
+    def persist_in_place(result):
+        p.result_json = json.dumps(result, ensure_ascii=False)
+        db.commit()
+        logger.info(f"Priorização #{p.id} ('{p.name}') repriorizada com contexto atual.")
+        return p.id
+
+    logger.info(f"Repriorizando '{p.name}' (#{p.id}) — {len(items)} itens, sem novo xlsx.")
+    return StreamingResponse(_prioritization_pipeline(items, persist_in_place),
+                             media_type="text/event-stream",
+                             headers={"Cache-Control":"no-cache","X-Accel-Buffering":"no"})
 
 
 @app.delete("/prioritizations/{prio_id}", tags=["Priorização"])
@@ -413,6 +452,21 @@ async def create_sprint(data: CreateSprintRequest, db: Session = Depends(get_db)
         if prio:
             prio.status = "promoted"
             prio.sprint_id = new_sprint.id
+
+            # Itens não selecionados viram um novo draft "Backlog restante" — nada do ranking se perde
+            try:
+                full = json.loads(prio.result_json)
+                all_items = full.get("backlog", [])
+            except (json.JSONDecodeError, TypeError):
+                full, all_items = {}, []
+            selected_ranks = {item.get("priority_rank") for item in data.backlog}
+            leftover = [it for it in all_items if it.get("priority_rank") not in selected_ranks]
+            if leftover and len(leftover) < len(all_items):
+                rest = Prioritization(name=f"Backlog restante — {prio.name}", filename=prio.filename,
+                                      result_json=json.dumps({**full, "backlog": leftover}, ensure_ascii=False),
+                                      status="draft", origin="leftover")
+                db.add(rest)
+                logger.info(f"Backlog restante criado com {len(leftover)} item(ns) a partir da priorização #{prio.id}.")
 
     db.commit()
     logger.info(f"Sprint '{name}' (#{new_sprint.id}) criada com {len(feature_map)} features.")

@@ -153,6 +153,12 @@ function App() {
   const [editingPrioId, setEditingPrioId]     = useState(null);
   const [editingPrioName, setEditingPrioName] = useState('');
   const [deletePrioId, setDeletePrioId]       = useState(null);
+
+  // Execução ao vivo (upload/repriorização) — independente do que está sendo visualizado
+  const [liveRun, setLiveRun] = useState(null);   // { source:'upload'|'reprioritize', prioId, label, done, result, resultPrioId }
+  const [viewingLive, setViewingLiveState] = useState(true);
+  const viewingLiveRef = useRef(true);            // o loop do stream lê via ref (o closure ficaria obsoleto)
+  const setViewingLive = (v) => { viewingLiveRef.current = v; setViewingLiveState(v); };
   const fileInputRef  = useRef(null);
   const logsEndRef    = useRef(null);
 
@@ -286,6 +292,7 @@ function App() {
   };
 
   const loadPrioritization = async (id) => {
+    if (loading && liveRun?.prioId === id) { returnToLive(); return; }   // clicar no item em execução volta ao vivo
     try {
       const r = await fetch(`${API}/prioritizations/${id}`);
       if (!r.ok) return;
@@ -293,7 +300,12 @@ function App() {
       setResults(d.result);
       setSelectedRanks(new Set((d.result.backlog || []).map(i => i.priority_rank)));
       setCurrentPrioritizationId(d.id);
-      setProcessingLogs([]); setProcessingProgress(null); setExpandedRow(null); setFile(null);
+      setExpandedRow(null); setFile(null);
+      if (loading || liveRun) {
+        setViewingLive(false);   // preserva logs/progresso da execução — o banner permite voltar
+      } else {
+        setProcessingLogs([]); setProcessingProgress(null);
+      }
     } catch {}
   };
 
@@ -367,52 +379,100 @@ function App() {
   };
 
   // ── Handlers: Planning ─────────────────────────────────────────────────────
-  const handleUpload = async () => {
-    if (!file) return;
-    setLoading(true); setProcessingLogs([]); setResults(null); setProcessingProgress(null); setExpandedRow(null);
-    const formData = new FormData(); formData.append('file', file);
+  // Consome o SSE do pipeline de priorização — upload e repriorização compartilham os mesmos eventos
+  const consumePrioritizationStream = async (response) => {
     const modelName = ollamaStatus?.active_model || 'llama3';
+    const reader = response.body.getReader(); const decoder = new TextDecoder(); let buffer = '';
+    while (true) {
+      const { done, value } = await reader.read(); if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split('\n'); buffer = lines.pop() ?? '';
+      for (const line of lines) {
+        if (!line.startsWith('data: ')) continue;
+        try {
+          const ev = JSON.parse(line.slice(6));
+          if (ev.type === 'start') {
+            setProcessingProgress({ current:0, total:ev.total });
+            addLog(`🚀 Iniciando análise de ${ev.total} features com Ollama/${modelName}`, 'start');
+            addLog(`⏱  Tempo estimado: ~${ev.total * 35}s (${ev.total} features × ~35s cada)`, 'info');
+          } else if (ev.type === 'analyzing') {
+            setProcessingProgress({ current:ev.current-1, total:ev.total, feature:ev.feature });
+            addLog(`⏳ [${ev.current}/${ev.total}] Analisando: "${ev.feature}"`, 'progress');
+          } else if (ev.type === 'feature_done') {
+            setProcessingProgress(p => ({ ...p, current:ev.current }));
+            addLog(`✅ "${ev.feature}" → Inovação: ${ev.scores.innovation} | Risco: ${ev.scores.risk} | Valor: ${ev.scores.value}`, 'success');
+            if (ev.imputed?.length > 0) {
+              const fields = ev.imputed.map(i => `${i.key}=${i.value}`).join(', ');
+              addLog(`   📊 Data Imputation — a IA inferiu ${ev.imputed.length} campo(s) ausente(s): ${fields}`, 'imputed');
+            }
+            if (ev.justification) addLog(`   💬 ${ev.justification}`, 'justification');
+          } else if (ev.type === 'step') {
+            addLog(`🔄 ${ev.message}`, 'step');
+          } else if (ev.type === 'complete') {
+            setProcessingProgress(p => ({ ...p, current:p?.total ?? 0 }));
+            addLog(`🎯 Priorização concluída! ${ev.result.backlog.length} features ranqueadas.`, 'complete');
+            setLoading(false);
+            fetchPrioritizations();
+            if (viewingLiveRef.current) {
+              setResults(ev.result);
+              setSelectedRanks(new Set(ev.result.backlog.map(i => i.priority_rank)));
+              setCurrentPrioritizationId(ev.prioritization_id ?? null);
+              setLiveRun(null);
+            } else {
+              // usuário está vendo outra coisa: guarda o resultado — o banner vira "clique para ver"
+              setLiveRun(prev => prev ? { ...prev, done: true, result: ev.result, resultPrioId: ev.prioritization_id ?? null } : null);
+            }
+          }
+        } catch {}
+      }
+    }
+  };
+
+  const handleUpload = async () => {
+    if (!file || loading) return;
+    setLoading(true); setProcessingLogs([]); setResults(null); setProcessingProgress(null); setExpandedRow(null);
+    setCurrentPrioritizationId(null);
+    setLiveRun({ source:'upload', prioId:null, label:file.name, done:false, result:null, resultPrioId:null });
+    setViewingLive(true);
+    const formData = new FormData(); formData.append('file', file);
     try {
       const response = await fetch(`${API}/upload-and-prioritize`, { method:'POST', body:formData });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      const reader = response.body.getReader(); const decoder = new TextDecoder(); let buffer = '';
-      while (true) {
-        const { done, value } = await reader.read(); if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split('\n'); buffer = lines.pop() ?? '';
-        for (const line of lines) {
-          if (!line.startsWith('data: ')) continue;
-          try {
-            const ev = JSON.parse(line.slice(6));
-            if (ev.type === 'start') {
-              setProcessingProgress({ current:0, total:ev.total });
-              addLog(`🚀 Iniciando análise de ${ev.total} features com Ollama/${modelName}`, 'start');
-              addLog(`⏱  Tempo estimado: ~${ev.total * 35}s (${ev.total} features × ~35s cada)`, 'info');
-            } else if (ev.type === 'analyzing') {
-              setProcessingProgress({ current:ev.current-1, total:ev.total, feature:ev.feature });
-              addLog(`⏳ [${ev.current}/${ev.total}] Analisando: "${ev.feature}"`, 'progress');
-            } else if (ev.type === 'feature_done') {
-              setProcessingProgress(p => ({ ...p, current:ev.current }));
-              addLog(`✅ "${ev.feature}" → Inovação: ${ev.scores.innovation} | Risco: ${ev.scores.risk} | Valor: ${ev.scores.value}`, 'success');
-              if (ev.imputed?.length > 0) {
-                const fields = ev.imputed.map(i => `${i.key}=${i.value}`).join(', ');
-                addLog(`   📊 Data Imputation — a IA inferiu ${ev.imputed.length} campo(s) ausente(s): ${fields}`, 'imputed');
-              }
-              if (ev.justification) addLog(`   💬 ${ev.justification}`, 'justification');
-            } else if (ev.type === 'step') {
-              addLog(`🔄 ${ev.message}`, 'step');
-            } else if (ev.type === 'complete') {
-              setResults(ev.result); setProcessingProgress(p => ({ ...p, current:p?.total ?? 0 }));
-              setSelectedRanks(new Set(ev.result.backlog.map(i => i.priority_rank)));
-              setCurrentPrioritizationId(ev.prioritization_id ?? null);
-              fetchPrioritizations();
-              addLog(`🎯 Priorização concluída! ${ev.result.backlog.length} features ranqueadas.`, 'complete');
-              setLoading(false);
-            }
-          } catch {}
-        }
+      await consumePrioritizationStream(response);
+    } catch (error) { addLog(`❌ Erro: ${error.message}`, 'error'); setLoading(false); setLiveRun(null); }
+  };
+
+  const handleReprioritize = async (p) => {
+    if (loading) return;
+    setLoading(true); setProcessingLogs([]); setResults(null); setProcessingProgress(null); setExpandedRow(null); setFile(null);
+    setCurrentPrioritizationId(null);
+    setLiveRun({ source:'reprioritize', prioId:p.id, label:p.name, done:false, result:null, resultPrioId:null });
+    setViewingLive(true);
+    addLog(`🔄 Repriorizando "${p.name}" com o contexto estratégico e as diretrizes de calibragem atuais…`, 'start');
+    try {
+      const response = await fetch(`${API}/prioritizations/${p.id}/reprioritize`, { method:'POST' });
+      if (!response.ok) {
+        const err = await response.json().catch(() => ({}));
+        addLog(`❌ ${err.detail || `HTTP ${response.status}`}`, 'error');
+        setLoading(false); setLiveRun(null); return;
       }
-    } catch (error) { addLog(`❌ Erro: ${error.message}`, 'error'); setLoading(false); }
+      await consumePrioritizationStream(response);
+    } catch (error) { addLog(`❌ Erro: ${error.message}`, 'error'); setLoading(false); setLiveRun(null); }
+  };
+
+  // Volta à visão ao vivo (execução em andamento ou resultado recém-concluído)
+  const returnToLive = () => {
+    setActiveTab('planning');
+    setViewingLive(true);
+    if (liveRun?.done && liveRun.result) {
+      setResults(liveRun.result);
+      setSelectedRanks(new Set(liveRun.result.backlog.map(i => i.priority_rank)));
+      setCurrentPrioritizationId(liveRun.resultPrioId ?? liveRun.prioId ?? null);
+      setExpandedRow(null);
+      setLiveRun(null);
+    } else {
+      setResults(null); setCurrentPrioritizationId(null); setExpandedRow(null);
+    }
   };
 
   // ── Seleção de subconjunto para a sprint ───────────────────────────────────
@@ -651,6 +711,7 @@ function App() {
               setRetroInsights(ev.result);
               addRetroLog('✅ Análise concluída — retrospectiva gerada pelo Scrum Master IA.', 'complete');
               setRetroLoading(false); setSprintPhase('retro');
+              fetchHistory();   // reflete status closed/ended_at na tabela "Todas as Sprints" imediatamente
             }
           } catch {}
         }
@@ -755,6 +816,10 @@ function App() {
   const fmtRaw = (v) => v == null ? '?' : Number(v).toLocaleString('pt-BR', { maximumFractionDigits: 2 });
   const fmtN   = (v) => v == null ? '?' : String(v).replace('.', ',');
 
+  // Priorização atualmente exibida na tabela de resultados (se veio de um draft salvo)
+  const viewedPrio     = prioritizations.find(p => p.id === currentPrioritizationId);
+  const viewedPromoted = viewedPrio?.status === 'promoted';
+
   // ── PLANNING VIEW ──────────────────────────────────────────────────────────
   const PlanningView = (
     <div className="view">
@@ -777,17 +842,30 @@ function App() {
         {loading && <div className="upload-busy"><span className="spinner" /><span>Processando com Ollama — cada feature leva ~30–60s</span></div>}
       </div>
 
-      {prioritizations.length > 0 && (
+      {(prioritizations.length > 0 || (loading && liveRun)) && (
         <div className="pz-section">
           <div className="pz-head">
             <h3 className="section-title">Priorizações salvas</h3>
             <span className="pz-hint">Clique em uma priorização para reabri-la — nada se perde ao recarregar a página</span>
           </div>
           <div className="pz-list">
-            {prioritizations.map(p => (
+            {loading && liveRun?.source === 'upload' && (
+              <div className="pz-item pz-item--running" onClick={returnToLive}>
+                <div className="pz-main">
+                  <span className="pz-name">{liveRun.label}</span>
+                  <span className="pz-meta">priorização em andamento — clique para acompanhar ao vivo</span>
+                </div>
+                <div className="pz-actions">
+                  <span className="pz-badge pz-badge--running">⏳ executando</span>
+                </div>
+              </div>
+            )}
+            {prioritizations.map(p => {
+              const isRunning = loading && liveRun?.prioId === p.id;
+              return (
               <div key={p.id}
-                className={`pz-item ${currentPrioritizationId === p.id ? 'pz-item--open' : ''}`}
-                onClick={() => loadPrioritization(p.id)}>
+                className={`pz-item ${currentPrioritizationId === p.id ? 'pz-item--open' : ''} ${isRunning ? 'pz-item--running' : ''}`}
+                onClick={() => isRunning ? returnToLive() : loadPrioritization(p.id)}>
                 <div className="pz-main">
                   {editingPrioId === p.id
                     ? <input type="text" className="pz-name-inp" value={editingPrioName} autoFocus
@@ -796,17 +874,25 @@ function App() {
                         onBlur={commitRenamePrio}
                         onKeyDown={e => { if (e.key === 'Enter') commitRenamePrio(); if (e.key === 'Escape') setEditingPrioId(null); }} />
                     : <span className="pz-name">{p.name}</span>}
-                  <span className="pz-meta">{p.filename || 'sem arquivo'} · {fmt(p.created_at)} · {p.item_count} {p.item_count === 1 ? 'item' : 'itens'}</span>
+                  <span className="pz-meta">{p.filename || 'sem arquivo'} · {fmt(p.created_at)} · {p.item_count} {p.item_count === 1 ? 'item' : 'itens'}{isRunning ? ' · repriorizando…' : ''}</span>
                 </div>
                 <div className="pz-actions" onClick={e => e.stopPropagation()}>
-                  <span className={`pz-badge pz-badge--${p.status}`}>
-                    {p.status === 'promoted' ? '🏃 promovida' : '📝 rascunho'}
-                  </span>
+                  {isRunning
+                    ? <span className="pz-badge pz-badge--running">⏳ executando</span>
+                    : <span className={`pz-badge pz-badge--${p.status}`}>
+                        {p.status === 'promoted' ? '🏃 promovida' : '📝 rascunho'}
+                      </span>}
+                  {p.origin === 'leftover' && p.status === 'draft' && !isRunning && (
+                    <button className="pz-reprio-btn" disabled={loading}
+                      title="Reexecuta o pipeline completo destes itens usando o contexto estratégico e as diretrizes de calibragem atuais"
+                      onClick={() => handleReprioritize(p)}>🔄 Repriorizar com IA</button>
+                  )}
                   <button className="pz-icon-btn" title="Renomear" onClick={() => startRenamePrio(p)}>✏️</button>
                   <button className="pz-icon-btn pz-icon-btn--danger" title="Excluir" onClick={() => setDeletePrioId(p.id)}>🗑</button>
                 </div>
               </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       )}
@@ -823,7 +909,7 @@ function App() {
         </div></div>
       )}
 
-      {processingLogs.length > 0 && (
+      {processingLogs.length > 0 && viewingLive && (
         <LogPanel logs={processingLogs} loading={loading} progress={processingProgress}
           title={`Log de Processamento — Ollama/${ollamaStatus?.active_model || 'llama3'}`} />
       )}
@@ -834,16 +920,21 @@ function App() {
             <div><h3>Priorização Concluída</h3>
               <p className="results-meta">{results.backlog.length} features · fusão {pQ}% Q + {pS}% S + {pE}% E · {ollamaStatus?.active_model || 'llama3'}</p>
             </div>
-            <button className="btn-primary" onClick={openSprintModal}
-              disabled={sprintPhase !== 'idle' || selectedItems.length === 0}
-              title={sprintPhase !== 'idle'
-                ? 'Encerre a sprint ativa para iniciar outra — esta priorização fica salva como rascunho'
-                : selectedItems.length === 0 ? 'Selecione ao menos uma feature' : undefined}>
-              🏃 Iniciar Sprint ({selectedItems.length})
-            </button>
+            {viewedPromoted
+              ? <div className="promoted-note">
+                  ✅ Já promovida a sprint{viewedPrio?.sprint_id ? ` #${viewedPrio.sprint_id}` : ''} ·
+                  <button className="link-btn" onClick={() => setActiveTab('sprints')}>ver sprint</button>
+                </div>
+              : <button className="btn-primary" onClick={openSprintModal}
+                  disabled={sprintPhase !== 'idle' || selectedItems.length === 0}
+                  title={sprintPhase !== 'idle'
+                    ? 'Encerre a sprint ativa para iniciar outra — esta priorização fica salva como rascunho'
+                    : selectedItems.length === 0 ? 'Selecione ao menos uma feature' : undefined}>
+                  🏃 Iniciar Sprint ({selectedItems.length})
+                </button>}
           </div>
 
-          {sprintPhase === 'idle' && (() => {
+          {sprintPhase === 'idle' && !viewedPromoted && (() => {
             const avg  = velocityInfo?.average_velocity;
             const over = avg != null && selectedSP > avg;
             const pct  = avg ? Math.min((selectedSP / avg) * 100, 100) : 0;
@@ -875,7 +966,7 @@ function App() {
             <table>
               <thead><tr>
                 <th className="td-check">
-                  <input type="checkbox" className="row-check" disabled={sprintPhase !== 'idle'}
+                  <input type="checkbox" className="row-check" disabled={sprintPhase !== 'idle' || viewedPromoted}
                     checked={selectedRanks.size === results.backlog.length && results.backlog.length > 0}
                     onChange={toggleSelectAll} title="Selecionar todas" />
                 </th>
@@ -894,7 +985,7 @@ function App() {
                           onClick={() => setExpandedRow(prev => prev === item.priority_rank ? null : item.priority_rank)}
                           style={{ cursor:'pointer' }}>
                         <td className="td-check" onClick={e => e.stopPropagation()}>
-                          <input type="checkbox" className="row-check" disabled={sprintPhase !== 'idle'}
+                          <input type="checkbox" className="row-check" disabled={sprintPhase !== 'idle' || viewedPromoted}
                             checked={selectedRanks.has(item.priority_rank)}
                             onChange={() => toggleSelected(item.priority_rank)} />
                         </td>
@@ -1348,7 +1439,8 @@ function App() {
 
             {/* 2 — Acurácia Equipe × IA */}
             <div className="dash-card">
-              <h3 className="dash-title">🎯 Acurácia de Estimativas — Equipe × IA</h3>
+              <h3 className="dash-title">🎯 Acurácia das Estimativas de Tempo — Equipe × IA</h3>
+              <p className="dash-sub">Quanto as horas estimadas erraram em relação às horas reais trabalhadas</p>
               {accSprints.length === 0
                 ? <div className="dash-empty">Sem dados de horas ainda.<br/>Compare estimativas fechando uma sprint com <strong>horas reais</strong> preenchidas na retrospectiva — e gere as <strong>sugestões da IA</strong> na fase de estimativa.</div>
                 : <>
@@ -1364,7 +1456,8 @@ function App() {
                         : <span className="acc-verdict">
                             👥 {num(acc.team_mape)}% de erro médio · 🤖 sem dados da IA para comparar
                           </span>}
-                      <span className="acc-n">erro percentual médio absoluto (MAPE) · n = {acc.team_n} histórias (equipe) · {acc.ai_n} (IA)</span>
+                      <span className="acc-explain">👥 Equipe: mediana da votação × horas reais · 🤖 IA: sugestão automática × horas reais — menor % = estimativa mais próxima da realidade</span>
+                      <span className="acc-n">erro percentual médio absoluto (MAPE) · n = {acc.team_n} histórias (equipe) · {acc.ai_n} (IA){acc.ai_n !== acc.team_n ? ' — os n diferem porque a IA só sugere quando há histórico de horas reais' : ''}</span>
                     </div>
                     <div className="vel-chart acc-chart">
                       {accSprints.map(s => (
@@ -1387,6 +1480,7 @@ function App() {
             {/* 3 — Evolução do aprendizado */}
             <div className="dash-card dash-card--wide">
               <h3 className="dash-title">🧠 Evolução do Aprendizado — Delta Planejado × Real (SP)</h3>
+              <p className="dash-sub">Diferença média entre o esforço planejado (SP) e o realmente executado por sprint — a tese do aprendizado contínuo é que este erro caia ao longo das sprints</p>
               {deltaSprints.length === 0
                 ? <div className="dash-empty">O delta planejado × real aparece após fechar sprints com <strong>esforço real</strong> registrado na retrospectiva.</div>
                 : <>
@@ -1397,6 +1491,7 @@ function App() {
                           : trendDelta > 0
                             ? <>↗ O erro médio subiu de {num(deltaSprints[0].sp_delta_pct)}% para {num(deltaSprints[deltaSprints.length - 1].sp_delta_pct)}% — revise as diretrizes de calibragem.</>
                             : <>→ Erro médio estável em {num(deltaSprints[0].sp_delta_pct)}%.</>}
+                        {deltaSprints.length <= 3 && <span className="trend-sample"> Amostra pequena ({deltaSprints.length} sprints) — acompanhe a tendência nas próximas sprints.</span>}
                       </div>
                     )}
                     <svg className="delta-svg" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="xMidYMid meet">
@@ -1603,6 +1698,15 @@ function App() {
         {activeTab === 'history'     && HistoryView}
         {activeTab === 'methodology' && MethodologyView}
       </main>
+
+      {/* Banner flutuante: priorização rodando/concluída enquanto o usuário vê outra coisa */}
+      {liveRun && (loading || liveRun.done) && (!viewingLive || activeTab !== 'planning') && (
+        <button className={`live-banner ${liveRun.done ? 'live-banner--done' : ''}`} onClick={returnToLive}>
+          {liveRun.done
+            ? '✅ Priorização concluída — clique para ver'
+            : <>⏳ Priorização em execução — {liveRun.label} ({processingProgress?.current ?? 0}/{processingProgress?.total ?? '…'} features)</>}
+        </button>
+      )}
 
       {/* Modal: nome da sprint */}
       {showSprintModal && (

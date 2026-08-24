@@ -4,10 +4,10 @@ utils/ollama_client.py
 Cliente centralizado para comunicação com o Ollama local.
 
 Justificativa acadêmica (HAPM):
-  ✅ 100% privacidade de dados corporativos (zero cloud)
-  ✅ Zero custo de infraestrutura
-  ✅ Imune a Rate Limits / erros 429
-  ✅ Independência de conexão externa
+  - 100% privacidade de dados corporativos (zero cloud)
+  - Zero custo de infraestrutura
+  - Imune a Rate Limits / erros 429
+  - Independência de conexão externa
 ──────────────────────────────────────────────────────────────────────────────
 """
 import os

@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 36" width="36" height="36">
+  <!-- HAPM — três motores (Quantitativo, Semântico, Estratégico) convergindo
+       em um único indicador de prioridade. Cores fixas: o favicon não herda
+       as variáveis de tema, e o fundo escuro garante contraste em abas
+       claras e escuras. -->
+  <rect width="36" height="36" rx="9" fill="#0f172a"/>
+  <g fill="none" stroke-width="2.6" stroke-linecap="round">
+    <path d="M10 10.5C17 10.5 17 18 23.5 18" stroke="#60a5fa"/>
+    <path d="M10 18H23.5" stroke="#a78bfa"/>
+    <path d="M10 25.5C17 25.5 17 18 23.5 18" stroke="#34d399"/>
+  </g>
+  <circle cx="10" cy="10.5" r="2.8" fill="#60a5fa"/>
+  <circle cx="10" cy="18" r="2.8" fill="#a78bfa"/>
+  <circle cx="10" cy="25.5" r="2.8" fill="#34d399"/>
+  <circle cx="25.6" cy="18" r="4.6" fill="#f1f5f9"/>
+</svg>

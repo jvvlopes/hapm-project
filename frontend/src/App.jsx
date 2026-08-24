@@ -1,8 +1,57 @@
 import React, { useState, useRef, useContext, useEffect, useCallback, memo } from 'react';
+import {
+  Activity, ArrowDown, ArrowRight, ArrowUp, Ban, Bot, Brain, Calculator, ChartColumn,
+  Check, CheckCheck, ChevronDown, ChevronUp, CircleCheck, CircleCheckBig, CircleX,
+  ClipboardList, Cog, Download, FileSpreadsheet, FileText, Gauge, History, Hourglass,
+  Info, Lightbulb, LoaderCircle, MessageSquare, Minus, Moon, Package, Pencil, Play,
+  Plus, RefreshCw, Rocket, RotateCcw, Save, Scale, SkipForward, Sparkles, Spade, Sun,
+  Target, Telescope, Trash2, TrendingDown, TrendingUp, TriangleAlert, Users, Wrench, X,
+} from 'lucide-react';
 import { ThemeContext } from './context/ThemeContext';
 import './App.css';
 
 const API = 'http://localhost:8000';
+
+// ─── Sistema de ícones ───────────────────────────────────────────────────────
+// Tamanhos padronizados: 16px inline · 18px em botões · 14px em chips/badges.
+// Ícones decorativos recebem aria-hidden; botões só de ícone levam aria-label próprio.
+const ICO      = { size: 16, strokeWidth: 1.75, 'aria-hidden': 'true' };
+const ICO_BTN  = { size: 18, strokeWidth: 1.75, 'aria-hidden': 'true' };
+const ICO_CHIP = { size: 14, strokeWidth: 2,    'aria-hidden': 'true' };
+const ICO_LG   = { size: 40, strokeWidth: 1.25, 'aria-hidden': 'true' };
+
+// Ícone derivado do TIPO do evento SSE — nunca de emoji embutido na mensagem.
+// A cor de cada tipo continua vindo do CSS (.log-{type}), preservando o código de cores.
+const LOG_ICONS = {
+  start:         Rocket,
+  info:          Info,
+  progress:      Hourglass,
+  analyzing:     Brain,
+  step:          Cog,
+  success:       CircleCheck,
+  complete:      CircleCheckBig,
+  imputed:       Sparkles,
+  justification: MessageSquare,
+  error:         CircleX,
+};
+
+// ─── Logo HAPM ───────────────────────────────────────────────────────────────
+// Os três motores (Quantitativo, Semântico, Estratégico) convergindo em um único
+// indicador de prioridade. Usa as variáveis de cor do design system (light/dark).
+const HapmLogo = ({ size = 36 }) => (
+  <svg className="hapm-logo" width={size} height={size} viewBox="0 0 36 36" fill="none"
+       role="img" aria-label="HAPM">
+    <rect x=".5" y=".5" width="35" height="35" rx="9"
+          fill="var(--primary-light)" stroke="var(--border-strong)" />
+    <path d="M10 10.5C17 10.5 17 18 23.5 18" stroke="var(--engine-q)" strokeWidth="2.2" strokeLinecap="round" />
+    <path d="M10 18H23.5"                    stroke="var(--engine-s)" strokeWidth="2.2" strokeLinecap="round" />
+    <path d="M10 25.5C17 25.5 17 18 23.5 18"  stroke="var(--engine-e)" strokeWidth="2.2" strokeLinecap="round" />
+    <circle cx="10" cy="10.5" r="2.6" fill="var(--engine-q)" />
+    <circle cx="10" cy="18"   r="2.6" fill="var(--engine-s)" />
+    <circle cx="10" cy="25.5" r="2.6" fill="var(--engine-e)" />
+    <circle cx="25.6" cy="18" r="4.4" fill="var(--primary)" />
+  </svg>
+);
 
 const todayLocalISO = () => {
   const d = new Date();
@@ -67,14 +116,17 @@ const FeatureCard = memo(({ item, feedback, onFeedbackChange, onSPChange }) => {
         <div className="sp-group">
           <label className="inp-label">ESFORÇO REAL (SP)</label>
           <div className="sp-stepper">
-            <button className="sp-btn" onClick={() => onSPChange(item.priority_rank, -1)}>−</button>
+            <button className="sp-btn" aria-label="Diminuir esforço real em 1 SP"
+              onClick={() => onSPChange(item.priority_rank, -1)}><Minus {...ICO} /></button>
             <input type="number" className="sp-inp" value={fb.actual || ''} placeholder="—" min="0"
               onChange={e => onFeedbackChange(item.priority_rank, 'actual', e.target.value)} />
-            <button className="sp-btn" onClick={() => onSPChange(item.priority_rank, 1)}>+</button>
+            <button className="sp-btn" aria-label="Aumentar esforço real em 1 SP"
+              onClick={() => onSPChange(item.priority_rank, 1)}><Plus {...ICO} /></button>
           </div>
           {delta !== null && (
             <span className={`delta-chip ${delta > 0 ? 'delta-over' : delta < 0 ? 'delta-under' : 'delta-ok'}`}>
-              {delta > 0 ? `+${delta}` : delta === 0 ? '±0' : delta} SP {delta > 0 ? '▲' : delta < 0 ? '▼' : '✓'}
+              {delta > 0 ? `+${delta}` : delta === 0 ? '±0' : delta} SP
+              {delta > 0 ? <ArrowUp {...ICO_CHIP} /> : delta < 0 ? <ArrowDown {...ICO_CHIP} /> : <Check {...ICO_CHIP} />}
             </span>
           )}
         </div>
@@ -83,10 +135,14 @@ const FeatureCard = memo(({ item, feedback, onFeedbackChange, onSPChange }) => {
             <label className="inp-label">ESTIMATIVAS DE TEMPO</label>
             <div className="hours-compare">
               {item.estimated_hours_team != null && (
-                <span className="hc-chip hc-team" title="Estimativa consolidada da equipe (Planning Poker)">👥 {item.estimated_hours_team} h</span>
+                <span className="hc-chip hc-team" title="Estimativa consolidada da equipe (Planning Poker)">
+                  <Users {...ICO_CHIP} />{item.estimated_hours_team} h
+                </span>
               )}
               {item.suggested_hours_ai != null && (
-                <span className="hc-chip hc-ai" title="Sugestão da IA (histórias similares do histórico)">🤖 {item.suggested_hours_ai} h</span>
+                <span className="hc-chip hc-ai" title="Sugestão da IA (histórias similares do histórico)">
+                  <Bot {...ICO_CHIP} />{item.suggested_hours_ai} h
+                </span>
               )}
             </div>
           </div>
@@ -196,6 +252,7 @@ function App() {
   // History
   const [sprintHistory, setSprintHistory]   = useState([]);
   const [strategicContext, setStrategicContext] = useState('');
+  const [contextLoaded, setContextLoaded]   = useState(false);  // evita falso aviso de "sem contexto" antes do fetch
   const [contextSaving, setContextSaving]   = useState(false);
   const [showResetModal, setShowResetModal] = useState(false);
 
@@ -210,7 +267,9 @@ function App() {
   useEffect(() => { logsEndRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [processingLogs]);
   useEffect(() => { checkOllama(); recoverActiveSprint(); fetchPrioritizations(); }, []);
   useEffect(() => { if (activeTab === 'history' || activeTab === 'sprints') { fetchHistory(); }
-                    if (activeTab === 'history') { fetchContext(); fetchWeights(); }
+                    // Contexto e pesos são pré-condições da priorização: a Planning precisa deles
+                    // carregados para exibir a faixa de configuração ANTES da execução, não só o Histórico.
+                    if (activeTab === 'history' || activeTab === 'planning') { fetchContext(); fetchWeights(); }
                     if (activeTab === 'planning') fetchPrioritizations();
                     if (activeTab === 'dashboard') fetchDashboard();
                     if (activeTab === 'sprints' && sprintPhase === 'idle') recoverActiveSprint(); }, [activeTab]);
@@ -239,7 +298,7 @@ function App() {
     try { const r = await fetch(`${API}/sprints`); setSprintHistory(await r.json()); } catch {}
   };
   const fetchContext = async () => {
-    try { const r = await fetch(`${API}/strategic-context`); const d = await r.json(); setStrategicContext(d.content || ''); } catch {}
+    try { const r = await fetch(`${API}/strategic-context`); const d = await r.json(); setStrategicContext(d.content || ''); setContextLoaded(true); } catch {}
   };
   const fetchDashboard = async () => {
     try { const r = await fetch(`${API}/dashboard`); setDashboard(await r.json()); } catch {}
@@ -393,24 +452,24 @@ function App() {
           const ev = JSON.parse(line.slice(6));
           if (ev.type === 'start') {
             setProcessingProgress({ current:0, total:ev.total });
-            addLog(`🚀 Iniciando análise de ${ev.total} features com Ollama/${modelName}`, 'start');
-            addLog(`⏱  Tempo estimado: ~${ev.total * 35}s (${ev.total} features × ~35s cada)`, 'info');
+            addLog(`Iniciando análise de ${ev.total} features com Ollama/${modelName}`, 'start');
+            addLog(`Tempo estimado: ~${ev.total * 35}s (${ev.total} features × ~35s cada)`, 'info');
           } else if (ev.type === 'analyzing') {
             setProcessingProgress({ current:ev.current-1, total:ev.total, feature:ev.feature });
-            addLog(`⏳ [${ev.current}/${ev.total}] Analisando: "${ev.feature}"`, 'progress');
+            addLog(`[${ev.current}/${ev.total}] Analisando: "${ev.feature}"`, 'progress');
           } else if (ev.type === 'feature_done') {
             setProcessingProgress(p => ({ ...p, current:ev.current }));
-            addLog(`✅ "${ev.feature}" → Inovação: ${ev.scores.innovation} | Risco: ${ev.scores.risk} | Valor: ${ev.scores.value}`, 'success');
+            addLog(`"${ev.feature}" → Inovação: ${ev.scores.innovation} | Risco: ${ev.scores.risk} | Valor: ${ev.scores.value}`, 'success');
             if (ev.imputed?.length > 0) {
               const fields = ev.imputed.map(i => `${i.key}=${i.value}`).join(', ');
-              addLog(`   📊 Data Imputation — a IA inferiu ${ev.imputed.length} campo(s) ausente(s): ${fields}`, 'imputed');
+              addLog(`Data Imputation — a IA inferiu ${ev.imputed.length} campo(s) ausente(s): ${fields}`, 'imputed');
             }
-            if (ev.justification) addLog(`   💬 ${ev.justification}`, 'justification');
+            if (ev.justification) addLog(ev.justification, 'justification');
           } else if (ev.type === 'step') {
-            addLog(`🔄 ${ev.message}`, 'step');
+            addLog(ev.message, 'step');
           } else if (ev.type === 'complete') {
             setProcessingProgress(p => ({ ...p, current:p?.total ?? 0 }));
-            addLog(`🎯 Priorização concluída! ${ev.result.backlog.length} features ranqueadas.`, 'complete');
+            addLog(`Priorização concluída! ${ev.result.backlog.length} features ranqueadas.`, 'complete');
             setLoading(false);
             fetchPrioritizations();
             if (viewingLiveRef.current) {
@@ -439,7 +498,7 @@ function App() {
       const response = await fetch(`${API}/upload-and-prioritize`, { method:'POST', body:formData });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       await consumePrioritizationStream(response);
-    } catch (error) { addLog(`❌ Erro: ${error.message}`, 'error'); setLoading(false); setLiveRun(null); }
+    } catch (error) { addLog(`Erro: ${error.message}`, 'error'); setLoading(false); setLiveRun(null); }
   };
 
   const handleReprioritize = async (p) => {
@@ -448,16 +507,16 @@ function App() {
     setCurrentPrioritizationId(null);
     setLiveRun({ source:'reprioritize', prioId:p.id, label:p.name, done:false, result:null, resultPrioId:null });
     setViewingLive(true);
-    addLog(`🔄 Repriorizando "${p.name}" com o contexto estratégico e as diretrizes de calibragem atuais…`, 'start');
+    addLog(`Repriorizando "${p.name}" com o contexto estratégico e as diretrizes de calibragem atuais…`, 'start');
     try {
       const response = await fetch(`${API}/prioritizations/${p.id}/reprioritize`, { method:'POST' });
       if (!response.ok) {
         const err = await response.json().catch(() => ({}));
-        addLog(`❌ ${err.detail || `HTTP ${response.status}`}`, 'error');
+        addLog(err.detail || `HTTP ${response.status}`, 'error');
         setLoading(false); setLiveRun(null); return;
       }
       await consumePrioritizationStream(response);
-    } catch (error) { addLog(`❌ Erro: ${error.message}`, 'error'); setLoading(false); setLiveRun(null); }
+    } catch (error) { addLog(`Erro: ${error.message}`, 'error'); setLoading(false); setLiveRun(null); }
   };
 
   // Volta à visão ao vivo (execução em andamento ou resultado recém-concluído)
@@ -549,14 +608,14 @@ function App() {
             if (ev.type === 'start') {
               setAiProgress({ current:0, total:ev.total });
               if (ev.history_count > 0) {
-                addAiLog(`🤖 Gerando sugestões para ${ev.total} histórias com base em ${ev.history_count} item(ns) concluído(s) do histórico…`, 'start');
-                addAiLog(`⏱  Tempo estimado: ~${ev.estimated_seconds}s (${ev.total} histórias × ~35s cada)`, 'info');
+                addAiLog(`Gerando sugestões para ${ev.total} histórias com base em ${ev.history_count} item(ns) concluído(s) do histórico…`, 'start');
+                addAiLog(`Tempo estimado: ~${ev.estimated_seconds}s (${ev.total} histórias × ~35s cada)`, 'info');
               } else {
-                addAiLog('ℹ️ Sem histórico com horas reais — nenhuma sugestão será gerada.', 'info');
+                addAiLog('Sem histórico com horas reais — nenhuma sugestão será gerada.', 'info');
               }
             } else if (ev.type === 'analyzing') {
               setAiProgress({ current:ev.current-1, total:ev.total });
-              addAiLog(`⏳ [${ev.current}/${ev.total}] Analisando similaridade: "${ev.feature}"`, 'progress');
+              addAiLog(`[${ev.current}/${ev.total}] Analisando similaridade: "${ev.feature}"`, 'progress');
             } else if (ev.type === 'suggestion') {
               setAiProgress({ current:ev.current, total:ev.total });
               const rank = rankByFeatureId[ev.feature_id];
@@ -567,19 +626,19 @@ function App() {
                 } }));
               }
               if (ev.suggested_hours != null) {
-                addAiLog(`✅ "${ev.title}" → ${ev.suggested_hours} h (base: ${(ev.similar_items || []).join(', ') || 'histórico geral'})`, 'success');
+                addAiLog(`"${ev.title}" → ${ev.suggested_hours} h (base: ${(ev.similar_items || []).join(', ') || 'histórico geral'})`, 'success');
               } else {
-                addAiLog(`ℹ️ "${ev.title}" → sem sugestão (${ev.justification})`, 'info');
+                addAiLog(`"${ev.title}" → sem sugestão (${ev.justification})`, 'info');
               }
             } else if (ev.type === 'complete') {
-              addAiLog(`🎯 ${ev.message}`, 'complete');
+              addAiLog(ev.message, 'complete');
               setAiProgress(p => ({ ...p, current: p?.total ?? 0 }));
               setAiLoading(false); setAiDone(true);
             }
           } catch {}
         }
       }
-    } catch (error) { addAiLog(`❌ Erro: ${error.message}`, 'error'); setAiLoading(false); }
+    } catch (error) { addAiLog(`Erro: ${error.message}`, 'error'); setAiLoading(false); }
   };
 
   const addVoter = () => setVoterNames(prev => {
@@ -700,21 +759,21 @@ function App() {
           try {
             const ev = JSON.parse(line.slice(6));
             if (ev.type === 'start') {
-              addRetroLog(`🧠 ${ev.message}`, 'start');
-              addRetroLog(`⏱  Tempo estimado: ~${ev.estimated_seconds || 45}s (análise consolidada da sprint em uma única chamada ao Ollama, independente do nº de features)`, 'info');
+              addRetroLog(ev.message, 'start');
+              addRetroLog(`Tempo estimado: ~${ev.estimated_seconds || 45}s (análise consolidada da sprint em uma única chamada ao Ollama, independente do nº de features)`, 'info');
             }
-            else if (ev.type === 'step') addRetroLog(`📊 ${ev.message}`, 'step');
-            else if (ev.type === 'analyzing') addRetroLog(`⏳ ${ev.message}`, 'progress');
+            else if (ev.type === 'step') addRetroLog(ev.message, 'step');
+            else if (ev.type === 'analyzing') addRetroLog(ev.message, 'progress');
             else if (ev.type === 'complete') {
               setRetroInsights(ev.result);
-              addRetroLog('✅ Análise concluída — retrospectiva gerada pelo Scrum Master IA.', 'complete');
+              addRetroLog('Análise concluída — retrospectiva gerada pelo Scrum Master IA.', 'complete');
               setRetroLoading(false); setSprintPhase('retro');
               fetchHistory();   // reflete status closed/ended_at na tabela "Todas as Sprints" imediatamente
             }
           } catch {}
         }
       }
-    } catch (error) { addRetroLog(`❌ Erro: ${error.message}`, 'error'); setRetroLoading(false); }
+    } catch (error) { addRetroLog(`Erro: ${error.message}`, 'error'); setRetroLoading(false); }
   };
 
   const handleCancelSprint = async () => {
@@ -768,13 +827,20 @@ function App() {
   };
 
   // ── Tabs ───────────────────────────────────────────────────────────────────
-  const sprintLabel = sprintPhase === 'estimating' ? 'Sprints 🃏' : sprintPhase === 'active' ? 'Sprints 🔴' : sprintPhase === 'retro' ? 'Sprints ✓' : 'Sprints';
+  // Ícone de status da sprint: baralho (estimativa) · atividade (execução) · concluída (retro)
+  const SprintPhaseIcon = sprintPhase === 'estimating' ? Spade
+                        : sprintPhase === 'active'     ? Activity
+                        : sprintPhase === 'retro'      ? CheckCheck : null;
+  const sprintPhaseLabel = sprintPhase === 'estimating' ? 'em estimativa'
+                         : sprintPhase === 'active'     ? 'em execução'
+                         : sprintPhase === 'retro'      ? 'em retrospectiva' : null;
   const TABS = [
-    { id:'planning',    label:'📋 Planning' },
-    { id:'sprints',     label:`🏃 ${sprintLabel}`, highlight: sprintPhase !== 'idle' },
-    { id:'dashboard',   label:'📈 Dashboard' },
-    { id:'history',     label:'📊 Histórico' },
-    { id:'methodology', label:'🧮 Metodologia' },
+    { id:'planning',    label:'Planning',    Icon: ClipboardList },
+    { id:'sprints',     label:'Sprints',     Icon: Rocket, StatusIcon: SprintPhaseIcon,
+      statusLabel: sprintPhaseLabel, highlight: sprintPhase !== 'idle' },
+    { id:'dashboard',   label:'Dashboard',   Icon: TrendingUp },
+    { id:'history',     label:'Histórico',   Icon: History },
+    { id:'methodology', label:'Metodologia', Icon: Calculator },
   ];
 
   // ── LogPanel component ─────────────────────────────────────────────────────
@@ -793,12 +859,16 @@ function App() {
         </div>
       )}
       <div className="log-body">
-        {logs.map((log, i) => (
-          <div key={i} className={`log-line log-${log.type}`}>
-            <span className="log-time">{log.time}</span>
-            <span className="log-msg">{log.message}</span>
-          </div>
-        ))}
+        {logs.map((log, i) => {
+          const LogIcon = LOG_ICONS[log.type] || Info;   // ícone derivado do tipo do evento SSE
+          return (
+            <div key={i} className={`log-line log-${log.type}`}>
+              <span className="log-time">{log.time}</span>
+              <LogIcon size={14} strokeWidth={2} className="log-ico" aria-hidden="true" />
+              <span className="log-msg">{log.message}</span>
+            </div>
+          );
+        })}
         <div ref={logsEndRef} />
       </div>
     </div>
@@ -814,6 +884,13 @@ function App() {
   const fmtRaw = (v) => v == null ? '?' : Number(v).toLocaleString('pt-BR', { maximumFractionDigits: 2 });
   const fmtN   = (v) => v == null ? '?' : String(v).replace('.', ',');
 
+  // Resumo do contexto estratégico vigente: primeira linha com conteúdo, sem marcação markdown.
+  // Serve só para identificar QUAL contexto está ativo — a edição continua no Histórico.
+  const ctxPreview = (strategicContext || '')
+    .split('\n').map(l => l.replace(/^[#>\-*\s]+/, '').trim()).find(Boolean) || '';
+  const hasContext   = ctxPreview.length > 0;
+  const ctxUnset     = contextLoaded && !hasContext;   // só avisa depois de confirmar com o backend
+
   // Priorização atualmente exibida na tabela de resultados (se veio de um draft salvo)
   const viewedPrio     = prioritizations.find(p => p.id === currentPrioritizationId);
   const viewedPromoted = viewedPrio?.status === 'promoted';
@@ -828,17 +905,43 @@ function App() {
       <div className="view-header">
         <div><h2 className="view-title">Sprint Planning</h2>
           <p className="view-sub">Faça upload do backlog para iniciar a priorização híbrida com IA local</p></div>
-        <button className="btn-outline" onClick={() => window.open(`${API}/template`, '_blank')}>⬇ Baixar Template Excel</button>
+        <button className="btn-outline" onClick={() => window.open(`${API}/template`, '_blank')}>
+          <Download {...ICO_BTN} />Baixar Template Excel
+        </button>
+      </div>
+
+      {/* Pré-condições da priorização, visíveis no momento da decisão (não só no Histórico):
+          qual contexto estratégico alimenta o motor E e com quais pesos a fusão vai rodar. */}
+      <div className={`run-config ${ctxUnset ? 'run-config--warn' : ''}`}
+           role={ctxUnset ? 'status' : undefined}>
+        <span className="rc-lead">Esta priorização usará</span>
+        <span className="rc-seg rc-seg--ctx">
+          {ctxUnset
+            ? <><TriangleAlert {...ICO_CHIP} /><span className="rc-ctx-txt"><strong>Sem contexto estratégico</strong> — o alinhamento estratégico ({weights.e}% do score) ficará genérico</span></>
+            : <><Target {...ICO_CHIP} /><span className="rc-ctx-txt" title={ctxPreview}>Contexto: <strong>{hasContext ? ctxPreview : 'carregando…'}</strong></span></>}
+        </span>
+        <span className="rc-seg">
+          <Scale {...ICO_CHIP} />Pesos
+          <strong className="rc-w rc-w--q">{weights.q}% Q</strong>
+          <strong className="rc-w rc-w--s">{weights.s}% S</strong>
+          <strong className="rc-w rc-w--e">{weights.e}% E</strong>
+        </span>
+        <span className="rc-seg">
+          <Bot {...ICO_CHIP} />{ollamaStatus?.active_model || 'llama3'}
+        </span>
+        <button className="link-btn rc-edit" onClick={() => setActiveTab('history')}>
+          {ctxUnset ? 'Configurar no Histórico' : 'Editar no Histórico'}
+        </button>
       </div>
 
       <div className={`upload-zone ${loading ? 'upload-zone--busy' : ''}`} onClick={() => !loading && fileInputRef.current?.click()}>
         <input type="file" ref={fileInputRef} accept=".xlsx,.xls" style={{ display:'none' }} onChange={e => setFile(e.target.files[0])} />
-        <div className="upload-icon">📥</div>
+        <div className="upload-icon"><FileSpreadsheet {...ICO_LG} /></div>
         <p className="upload-title">{file ? file.name : 'Clique para fazer upload do backlog (.xlsx)'}</p>
         <p className="upload-hint">Colunas: title, description + métricas opcionais (IA preenche as faltantes)</p>
         {file && !loading && (
           <button className="btn-primary" style={{ marginTop:'1rem' }} onClick={e => { e.stopPropagation(); handleUpload(); }}>
-            🚀 Executar Modelo Híbrido HAPM
+            <Play {...ICO_BTN} />Executar Modelo Híbrido HAPM
           </button>
         )}
         {loading && <div className="upload-busy"><span className="spinner" /><span>Processando com Ollama — cada feature leva ~30–60s</span></div>}
@@ -858,7 +961,7 @@ function App() {
                   <span className="pz-meta">priorização em andamento — clique para acompanhar ao vivo</span>
                 </div>
                 <div className="pz-actions">
-                  <span className="pz-badge pz-badge--running">⏳ executando</span>
+                  <span className="pz-badge pz-badge--running"><LoaderCircle {...ICO_CHIP} className="spin-ico" />executando</span>
                 </div>
               </div>
             )}
@@ -875,22 +978,28 @@ function App() {
                         onChange={e => setEditingPrioName(e.target.value)}
                         onBlur={commitRenamePrio}
                         onKeyDown={e => { if (e.key === 'Enter') commitRenamePrio(); if (e.key === 'Escape') setEditingPrioId(null); }} />
-                    : <span className="pz-name">{p.origin === 'leftover' ? '📦 ' : ''}{p.name}</span>}
+                    : <span className="pz-name">
+                        {p.origin === 'leftover' && <Package {...ICO} className="pz-name-ico" />}{p.name}
+                      </span>}
                   <span className="pz-meta">{p.origin === 'leftover' ? 'pendências acumuladas de promoções parciais' : (p.filename || 'sem arquivo')} · {fmt(p.created_at)} · {p.item_count} {p.item_count === 1 ? 'item' : 'itens'}{isRunning ? ' · repriorizando…' : ''}</span>
                 </div>
                 <div className="pz-actions" onClick={e => e.stopPropagation()}>
                   {isRunning
-                    ? <span className="pz-badge pz-badge--running">⏳ executando</span>
+                    ? <span className="pz-badge pz-badge--running"><LoaderCircle {...ICO_CHIP} className="spin-ico" />executando</span>
                     : <span className={`pz-badge pz-badge--${p.status}`}>
-                        {p.status === 'promoted' ? '🏃 promovida' : '📝 rascunho'}
+                        {p.status === 'promoted'
+                          ? <><Rocket {...ICO_CHIP} />promovida</>
+                          : <><FileText {...ICO_CHIP} />rascunho</>}
                       </span>}
                   {p.origin === 'leftover' && p.status === 'draft' && !isRunning && (
                     <button className="pz-reprio-btn" disabled={loading}
                       title="Reexecuta o pipeline completo destes itens usando o contexto estratégico e as diretrizes de calibragem atuais"
-                      onClick={() => handleReprioritize(p)}>🔄 Repriorizar com IA</button>
+                      onClick={() => handleReprioritize(p)}><RefreshCw {...ICO_CHIP} />Repriorizar com IA</button>
                   )}
-                  <button className="pz-icon-btn" title="Renomear" onClick={() => startRenamePrio(p)}>✏️</button>
-                  <button className="pz-icon-btn pz-icon-btn--danger" title="Excluir" onClick={() => setDeletePrioId(p.id)}>🗑</button>
+                  <button className="pz-icon-btn" title="Renomear" aria-label={`Renomear ${p.name}`}
+                    onClick={() => startRenamePrio(p)}><Pencil {...ICO} /></button>
+                  <button className="pz-icon-btn pz-icon-btn--danger" title="Excluir" aria-label={`Excluir ${p.name}`}
+                    onClick={() => setDeletePrioId(p.id)}><Trash2 {...ICO} /></button>
                 </div>
               </div>
               );
@@ -901,7 +1010,7 @@ function App() {
 
       {deletePrioId && (
         <div className="modal-overlay"><div className="modal-box">
-          <h3>🗑 Excluir priorização?</h3>
+          <h3><Trash2 {...ICO_BTN} className="modal-ico modal-ico--danger" />Excluir priorização?</h3>
           <p>"{prioritizations.find(p => p.id === deletePrioId)?.name}" será removida <strong>permanentemente</strong>.
              Sprints já criadas a partir dela não são afetadas.</p>
           <div className="modal-actions">
@@ -924,7 +1033,8 @@ function App() {
             </div>
             {viewedPromoted
               ? <div className="promoted-note">
-                  ✅ Já promovida a sprint{viewedPrio?.sprint_id ? ` #${viewedPrio.sprint_id}` : ''} ·
+                  <CircleCheck {...ICO} className="promoted-ico" />
+                  Já promovida a sprint{viewedPrio?.sprint_id ? ` #${viewedPrio.sprint_id}` : ''} ·
                   <button className="link-btn" onClick={() => setActiveTab('sprints')}>ver sprint</button>
                 </div>
               : <button className="btn-primary" onClick={openSprintModal}
@@ -932,15 +1042,50 @@ function App() {
                   title={sprintPhase !== 'idle'
                     ? 'Encerre a sprint ativa para iniciar outra — esta priorização fica salva como rascunho'
                     : selectedItems.length === 0 ? 'Selecione ao menos uma feature' : undefined}>
-                  🏃 Iniciar Sprint ({selectedItems.length})
+                  <Rocket {...ICO_BTN} />Iniciar Sprint ({selectedItems.length})
                 </button>}
           </div>
 
+          {/* Por que não dá para iniciar uma sprint daqui: o motivo precisa estar VISÍVEL
+              (tooltip exige hover — inútil em demo projetada). */}
+          {(() => {
+            if (viewedPromoted) return (
+              <div className="results-note" role="status">
+                <Info {...ICO} className="rn-ico" />
+                <span>
+                  Esta priorização já foi promovida{viewedPrio?.sprint_id ? ` à sprint #${viewedPrio.sprint_id}` : ''} e
+                  fica preservada como registro. Para montar um novo escopo, abra outra priorização salva ou faça um novo upload.
+                </span>
+                <button className="link-btn" onClick={() => setActiveTab('sprints')}>ir para Sprints</button>
+              </div>
+            );
+            if (sprintPhase !== 'idle') return (
+              <div className="results-note" role="status">
+                <Info {...ICO} className="rn-ico" />
+                <span>
+                  Sprint <strong>{currentSprintName}</strong> em andamento — encerre-a para iniciar outra.
+                  Esta priorização fica salva como rascunho e pode ser reaberta a qualquer momento.
+                </span>
+                <button className="link-btn" onClick={() => setActiveTab('sprints')}>ir para a sprint</button>
+              </div>
+            );
+            if (selectedItems.length === 0) return (
+              <div className="results-note" role="status">
+                <Info {...ICO} className="rn-ico" />
+                <span>Selecione ao menos uma feature na tabela abaixo para iniciar a sprint.</span>
+              </div>
+            );
+            return null;
+          })()}
+
           {mixedOrigins && (
-            <div className="mixed-warn">
-              <span>⚠️ Itens de priorizações diferentes — os scores não são diretamente comparáveis. Repriorize com IA para unificar a análise.</span>
+            <div className="alert alert--warn mixed-warn" role="status">
+              <TriangleAlert {...ICO} className="alert-ico" />
+              <span>Itens de priorizações diferentes — os scores não são diretamente comparáveis. Repriorize com IA para unificar a análise.</span>
               {viewedPrio?.origin === 'leftover' && !loading && (
-                <button className="pz-reprio-btn" onClick={() => handleReprioritize(viewedPrio)}>🔄 Repriorizar com IA</button>
+                <button className="pz-reprio-btn" onClick={() => handleReprioritize(viewedPrio)}>
+                  <RefreshCw {...ICO_CHIP} />Repriorizar com IA
+                </button>
               )}
             </div>
           )}
@@ -952,7 +1097,7 @@ function App() {
             return (
               <div className={`capacity-bar ${over ? 'capacity-bar--over' : ''}`}>
                 <div className="cap-head">
-                  <span className="cap-label">📦 Capacidade da Sprint</span>
+                  <span className="cap-label"><Gauge {...ICO_CHIP} />Capacidade da Sprint</span>
                   <span className="cap-values">
                     <strong className="cap-sp">{selectedSP} SP</strong> selecionados
                     <span className="cap-sep">·</span>{selectedItems.length}/{results.backlog.length} features
@@ -965,14 +1110,22 @@ function App() {
                 {avg != null && (
                   <>
                     <div className="prog-track cap-track"><div className="prog-fill cap-fill" style={{ width:`${pct}%` }} /></div>
-                    {over && <p className="cap-warn">⚠️ Seleção excede a velocity média em {(selectedSP - avg).toFixed(1)} SP — considere remover itens de menor prioridade.</p>}
+                    {over && (
+                      <p className="cap-warn">
+                        <TriangleAlert {...ICO_CHIP} />
+                        Seleção excede a velocity média em {(selectedSP - avg).toFixed(1)} SP — considere remover itens de menor prioridade.
+                      </p>
+                    )}
                   </>
                 )}
               </div>
             );
           })()}
 
-          <p className="results-hint">💡 Clique em qualquer feature para ver o cálculo detalhado · use os checkboxes para montar o escopo da sprint</p>
+          <p className="results-hint">
+            <Lightbulb {...ICO_CHIP} />
+            Clique em qualquer feature para ver o cálculo detalhado · use os checkboxes para montar o escopo da sprint
+          </p>
           <div className="table-wrapper">
             <table>
               <thead><tr>
@@ -1012,14 +1165,16 @@ function App() {
                         </div></td>
                         <td>{item.effort_story_points ?? '?'} SP</td>
                         <td><span className={`badge badge-${item.priority_category==='Alta'?'alta':item.priority_category==='Média'?'media':'baixa'}`}>{item.priority_category}</span></td>
-                        <td className="expand-toggle">{isOpen ? '▲' : '▼'}</td>
+                        <td className="expand-toggle">
+                          {isOpen ? <ChevronUp {...ICO} /> : <ChevronDown {...ICO} />}
+                        </td>
                       </tr>
                       {isOpen && (
                         <tr className="detail-row"><td colSpan="9">
                           <div className="detail-panel">
                             {item.ai_justification && (
                               <div className="detail-justification">
-                                <span className="detail-label">💬 Análise Semântica Completa (Ollama)</span>
+                                <span className="detail-label"><MessageSquare {...ICO_CHIP} />Análise Semântica Completa (Ollama)</span>
                                 <p>{item.ai_justification}</p>
                               </div>
                             )}
@@ -1029,15 +1184,15 @@ function App() {
                                 <div className="de-rows">
                                   <div className="de-row"><span className="de-key">RICE</span><span className="de-formula">({rb.r??'?'} × {rb.i??'?'} × {rb.c??'?'}) ÷ {rb.e??'?'}</span>
                                     <span className="de-val">{hasNorm
-                                      ? <>{fmtRaw(item.rice_score)} <span className="de-arrow">→</span> <strong>{fmtN(item.rice_norm)}</strong></>
+                                      ? <>{fmtRaw(item.rice_score)} <ArrowRight {...ICO_CHIP} className="de-arrow" /><strong>{fmtN(item.rice_norm)}</strong></>
                                       : (item.rice_score?.toFixed(2) ?? '?')}</span></div>
                                   <div className="de-row"><span className="de-key">WSJF</span><span className="de-formula">({wb2.bv??'?'} + {wb2.tc??'?'} + {wb2.rr??'?'}) ÷ {wb2.js??'?'}</span>
                                     <span className="de-val">{hasNorm
-                                      ? <>{fmtRaw(item.wsjf_score)} <span className="de-arrow">→</span> <strong>{fmtN(item.wsjf_norm)}</strong></>
+                                      ? <>{fmtRaw(item.wsjf_score)} <ArrowRight {...ICO_CHIP} className="de-arrow" /><strong>{fmtN(item.wsjf_norm)}</strong></>
                                       : (item.wsjf_score?.toFixed(2) ?? '?')}</span></div>
                                   <div className="de-row"><span className="de-key">Value/Effort</span><span className="de-formula">{wb2.bv??'?'} ÷ {item.effort_story_points??'?'}</span>
                                     <span className="de-val">{hasNorm
-                                      ? <>{fmtRaw(item.value_effort_score)} <span className="de-arrow">→</span> <strong>{fmtN(item.ve_norm)}</strong></>
+                                      ? <>{fmtRaw(item.value_effort_score)} <ArrowRight {...ICO_CHIP} className="de-arrow" /><strong>{fmtN(item.ve_norm)}</strong></>
                                       : (item.value_effort_score?.toFixed(2) ?? '?')}</span></div>
                                   {hasNorm
                                     ? <div className="de-row de-row-result"><span className="de-key">Q = média dos 3 normalizados</span><span className="de-formula">({fmtN(item.rice_norm)} · {fmtN(item.wsjf_norm)} · {fmtN(item.ve_norm)}) ÷ 3</span><span className="de-val de-val-strong">{item.quantitative_score_normalized}</span></div>
@@ -1061,7 +1216,7 @@ function App() {
                               </div>
                             </div>
                             <div className="detail-fusion">
-                              <span className="detail-label">⚖️ Fusão Híbrida Final</span>
+                              <span className="detail-label"><Scale {...ICO_CHIP} />Fusão Híbrida Final</span>
                               <div className="fusion-formula">
                                 Score = <span className="fq">{fw(wQ)} × {item.quantitative_score_normalized}</span> + <span className="fs">{fw(wS)} × {item.semantic_score_normalized}</span> + <span className="fe">{fw(wE)} × {item.strategic_alignment}</span> = <strong>{item.final_priority_score}</strong>
                               </div>
@@ -1089,7 +1244,7 @@ function App() {
       {sprintPhase === 'estimating' && sprintBacklog && (
         <>
           <div className="view-header">
-            <div><h2 className="view-title">🃏 Estimativa — {currentSprintName}</h2>
+            <div><h2 className="view-title"><Spade {...ICO_BTN} className="title-ico" />Estimativa — {currentSprintName}</h2>
               <p className="view-sub">Planning Poker: cada membro vota o <strong>tempo estimado em HORAS de trabalho</strong> para concluir cada história; os votos são revelados quando todos votarem</p></div>
             {voters.length > 0 && (
               <div className="fill-counter">
@@ -1111,17 +1266,20 @@ function App() {
                     <input type="text" className="sprint-name-input" value={name} placeholder={`Membro ${i + 1}`}
                       onChange={e => setVoterNames(prev => prev.map((v, j) => j === i ? e.target.value : v))} />
                     <button className="est-remove-voter" title="Remover votante"
-                      onClick={() => removeVoter(i)} disabled={voterNames.length <= 2}>✕</button>
+                      aria-label={`Remover votante ${name || i + 1}`}
+                      onClick={() => removeVoter(i)} disabled={voterNames.length <= 2}><X {...ICO} /></button>
                   </div>
                 ))}
                 <button className="est-add-voter" onClick={addVoter} disabled={voterNames.length >= 8}>
-                  + Adicionar votante {voterNames.length >= 8 ? '(máx. 8)' : ''}
+                  <Plus {...ICO} />Adicionar votante {voterNames.length >= 8 ? '(máx. 8)' : ''}
                 </button>
               </div>
               <div className="est-setup-actions">
-                <button className="btn-outline" onClick={handleSkipEstimation}>⏭ Pular estimativa</button>
+                <button className="btn-outline" onClick={handleSkipEstimation}>
+                  <SkipForward {...ICO_BTN} />Pular estimativa
+                </button>
                 <button className="btn-primary" onClick={() => setVoters(voterNames.map((n, i) => n.trim() || `Membro ${i + 1}`))}>
-                  ▶ Iniciar votação
+                  <Play {...ICO_BTN} />Iniciar votação
                 </button>
               </div>
             </div>
@@ -1129,11 +1287,13 @@ function App() {
             <>
               <div className="ai-suggest-bar">
                 <p className="ai-suggest-info">
-                  <strong>🤖 Sugestão da IA</strong> — calculada a partir de histórias semanticamente similares já concluídas.
+                  <strong><Bot {...ICO_CHIP} />Sugestão da IA</strong> — calculada a partir de histórias semanticamente similares já concluídas.
                   Fica <strong>oculta até a revelação dos votos</strong> de cada história, para não ancorar a estimativa da equipe.
                 </p>
                 <button className="btn-outline" onClick={handleGenerateSuggestions} disabled={aiLoading || aiDone}>
-                  {aiLoading ? <><span className="spinner" />Gerando…</> : aiDone ? '✓ Sugestões geradas' : '🤖 Gerar sugestões da IA'}
+                  {aiLoading ? <><span className="spinner" />Gerando…</>
+                    : aiDone ? <><Check {...ICO_BTN} />Sugestões geradas</>
+                    : <><Bot {...ICO_BTN} />Gerar sugestões da IA</>}
                 </button>
               </div>
               {aiLogs.length > 0 && (
@@ -1161,7 +1321,9 @@ function App() {
                           <span className="est-label">COMPLEXIDADE PLANEJADA</span>
                           <span className="est-val">{item.effort_story_points || 0} SP</span>
                           {!allVoted && aiSuggestions[rank] && !aiSuggestions[rank].noHistory && aiSuggestions[rank].hours != null && (
-                            <span className="est-ai-ready-chip" title="Sugestão da IA pronta — será exibida após a revelação dos votos">🤖 pronta</span>
+                            <span className="est-ai-ready-chip" title="Sugestão da IA pronta — será exibida após a revelação dos votos">
+                              <Bot {...ICO_CHIP} />pronta
+                            </span>
                           )}
                         </div>
                       </div>
@@ -1176,7 +1338,7 @@ function App() {
                                 ? <span className="est-vote-value">{votesFor[i]} h</span>
                                 : voted
                                   ? <button className="est-voted-chip" title="Clique para alterar o voto"
-                                      onClick={() => unvote(rank, i)}>✓ votou</button>
+                                      onClick={() => unvote(rank, i)}><Check {...ICO_CHIP} />votou</button>
                                   : <div className="est-vote-row">
                                       <div className="est-inp-wrap">
                                         <input type="number" className="est-vote-inp" min="0" step="0.5" placeholder="0"
@@ -1196,7 +1358,8 @@ function App() {
                         <div className="est-result">
                           {divergent && (
                             <p className="est-diverge-warn">
-                              ⚠️ Divergência alta: maior voto ({maxV} h) ≥ 3× o menor ({minV} h) — recomenda-se rediscutir a história e abrir nova rodada.
+                              <TriangleAlert {...ICO_CHIP} />
+                              Divergência alta: maior voto ({maxV} h) ≥ 3× o menor ({minV} h) — recomenda-se rediscutir a história e abrir nova rodada.
                             </p>
                           )}
                           <div className="est-result-row">
@@ -1208,7 +1371,7 @@ function App() {
                               ? (aiSuggestions[rank].hours != null
                                   ? <div className="est-ai-box">
                                       <span className="est-label">SUGESTÃO DA IA</span>
-                                      <span className="est-ai-val">🤖 {aiSuggestions[rank].hours} h</span>
+                                      <span className="est-ai-val"><Bot {...ICO_BTN} />{aiSuggestions[rank].hours} h</span>
                                     </div>
                                   : <div className="est-ai-box est-ai-box--empty">
                                       <span className="est-label">SUGESTÃO DA IA</span>
@@ -1218,7 +1381,7 @@ function App() {
                                   <div className="est-ai-box est-ai-box--empty">
                                     <span className="est-label">SUGESTÃO DA IA</span>
                                     <button className="est-ai-gen-btn" onClick={handleGenerateSuggestions} disabled={aiLoading}>
-                                      {aiLoading ? 'gerando…' : '🤖 Gerar agora'}
+                                      {aiLoading ? 'gerando…' : <><Bot {...ICO_CHIP} />Gerar agora</>}
                                     </button>
                                   </div>
                                 )}
@@ -1231,11 +1394,13 @@ function App() {
                                 <span className="est-inp-suffix">h</span>
                               </div>
                             </div>
-                            <button className="btn-outline est-revote-btn" onClick={() => handleRevote(rank)}>🔄 Nova rodada</button>
+                            <button className="btn-outline est-revote-btn" onClick={() => handleRevote(rank)}>
+                              <RefreshCw {...ICO} />Nova rodada
+                            </button>
                           </div>
                           {aiSuggestions[rank]?.justification && aiSuggestions[rank].hours != null && (
                             <p className="est-ai-just">
-                              💬 {aiSuggestions[rank].justification}
+                              <MessageSquare {...ICO_CHIP} />{aiSuggestions[rank].justification}
                               {aiSuggestions[rank].similar?.length > 0 && <> · <strong>Base:</strong> {aiSuggestions[rank].similar.join(', ')}</>}
                             </p>
                           )}
@@ -1247,11 +1412,13 @@ function App() {
               </div>
               <div className="close-bar">
                 <div className="close-bar-row">
-                  <button className="btn-outline" onClick={handleSkipEstimation}>⏭ Pular estimativa</button>
+                  <button className="btn-outline" onClick={handleSkipEstimation}>
+                    <SkipForward {...ICO_BTN} />Pular estimativa
+                  </button>
                   <button className="btn-primary btn-lg" onClick={handleConfirmEstimates}
                     disabled={revealedCount < sprintBacklog.length}
                     title={revealedCount < sprintBacklog.length ? 'Todas as histórias precisam de estimativa consolidada' : undefined}>
-                    ✅ Confirmar Estimativas e Iniciar Execução
+                    <CircleCheck {...ICO_BTN} />Confirmar Estimativas e Iniciar Execução
                   </button>
                 </div>
               </div>
@@ -1294,17 +1461,19 @@ function App() {
                   onChange={e => setSprintEndDate(e.target.value)} disabled={retroLoading} />
               </div>
               <button className="btn-primary btn-lg" onClick={handleFinishSprint} disabled={retroLoading}>
-                {retroLoading ? <><span className="spinner" />Analisando com Ollama…</> : '🧠 Encerrar Sprint e Gerar Retrospectiva'}
+                {retroLoading
+                  ? <><span className="spinner" />Analisando com Ollama…</>
+                  : <><Brain {...ICO_BTN} />Encerrar Sprint e Gerar Retrospectiva</>}
               </button>
             </div>
             <button className="btn-cancel-sprint" onClick={() => setShowCancelModal(true)} disabled={retroLoading}>
-              ✕ Cancelar sprint
+              <Ban {...ICO_CHIP} />Cancelar sprint
             </button>
           </div>
 
           {showCancelModal && (
             <div className="modal-overlay"><div className="modal-box">
-              <h3>⚠️ Cancelar a sprint "{currentSprintName}"?</h3>
+              <h3><TriangleAlert {...ICO_BTN} className="modal-ico modal-ico--warn" />Cancelar a sprint "{currentSprintName}"?</h3>
               <p>A sprint será marcada como <strong>cancelada</strong>: sem retrospectiva, sem aprendizado de IA
                  e fora do cálculo de velocity. Esta ação não pode ser desfeita.</p>
               <div className="modal-actions">
@@ -1325,21 +1494,23 @@ function App() {
           </div>
           {retroLogs.length > 0 && <LogPanel logs={retroLogs} loading={false} progress={null} title="Log da Retrospectiva" />}
           <div className="retro-card card-border-default">
-            <h4>💬 Perguntas Reflexivas para a Equipe</h4>
+            <h4><MessageSquare {...ICO} />Perguntas Reflexivas para a Equipe</h4>
             <ol className="retro-ol">{retroInsights.retro_questions.map((q,i) => <li key={i}>{q}</li>)}</ol>
           </div>
           <div className="retro-card card-border-default">
-            <h4>🔧 Melhorias de Processo Recomendadas</h4>
+            <h4><Wrench {...ICO} />Melhorias de Processo Recomendadas</h4>
             <p>{retroInsights.process_improvements}</p>
           </div>
           <div className="retro-learning-card">
-            <div className="learning-tag">🔄 LIÇÃO SALVA NO BANCO · SERÁ INJETADA NA PRÓXIMA PLANNING</div>
+            <div className="learning-tag"><RefreshCw {...ICO_CHIP} />LIÇÃO SALVA NO BANCO · SERÁ INJETADA NA PRÓXIMA PLANNING</div>
             {retroInsights.ai_learnings_for_next_sprint
               ? <><p className="learning-q">"{retroInsights.ai_learnings_for_next_sprint}"</p>
                   <p className="learning-hint">Na próxima Planning, o Ollama lerá esta diretriz antes de priorizar qualquer feature.</p></>
               : <p className="learning-hint">Nenhuma diretriz específica gerada neste ciclo.</p>}
           </div>
-          <button className="btn-primary" style={{ marginTop:'1.5rem' }} onClick={handleNextCycle}>▶ Iniciar Próximo Ciclo</button>
+          <button className="btn-primary" style={{ marginTop:'1.5rem' }} onClick={handleNextCycle}>
+            <Play {...ICO_BTN} />Iniciar Próximo Ciclo
+          </button>
         </>
       )}
 
@@ -1347,7 +1518,7 @@ function App() {
       {sprintPhase === 'idle' && (
         <div className="view-center">
           <div className="empty-state">
-            <span className="empty-icon">🏃</span>
+            <span className="empty-icon"><Rocket size={44} strokeWidth={1.25} aria-hidden="true" /></span>
             <h3>Nenhuma sprint ativa</h3>
             <p>Vá para Planning, faça o upload do backlog e clique em "Iniciar Sprint".</p>
           </div>
@@ -1423,7 +1594,7 @@ function App() {
 
             {/* 1 — Velocity por sprint */}
             <div className="dash-card">
-              <h3 className="dash-title">📊 Velocity por Sprint</h3>
+              <h3 className="dash-title"><ChartColumn {...ICO} />Velocity por Sprint</h3>
               {dSprints.length === 0
                 ? <div className="dash-empty">Nenhuma sprint fechada ainda.<br/>Feche a primeira sprint para ver a velocity aqui.</div>
                 : <>
@@ -1451,7 +1622,7 @@ function App() {
 
             {/* 2 — Acurácia Equipe × IA */}
             <div className="dash-card">
-              <h3 className="dash-title">🎯 Acurácia das Estimativas de Tempo — Equipe × IA</h3>
+              <h3 className="dash-title"><Target {...ICO} />Acurácia das Estimativas de Tempo — Equipe × IA</h3>
               <p className="dash-sub">Quanto as horas estimadas erraram em relação às horas reais trabalhadas</p>
               {accSprints.length === 0
                 ? <div className="dash-empty">Sem dados de horas ainda.<br/>Compare estimativas fechando uma sprint com <strong>horas reais</strong> preenchidas na retrospectiva — e gere as <strong>sugestões da IA</strong> na fase de estimativa.</div>
@@ -1459,16 +1630,20 @@ function App() {
                     <div className={`acc-summary ${accWinner ? `acc-summary--${accWinner}` : ''}`}>
                       {accWinner
                         ? <>
-                            <span className="acc-vs">👥 {num(acc.team_mape)}% <em>×</em> 🤖 {num(acc.ai_mape)}%</span>
+                            <span className="acc-vs">
+                              <Users {...ICO} />{num(acc.team_mape)}% <em>×</em> <Bot {...ICO} />{num(acc.ai_mape)}%
+                            </span>
                             <span className="acc-verdict">
                               {accWinner === 'team' ? 'A equipe errou menos no acumulado'
                                 : accWinner === 'ai' ? 'A IA errou menos no acumulado' : 'Empate técnico no acumulado'}
                             </span>
                           </>
                         : <span className="acc-verdict">
-                            👥 {num(acc.team_mape)}% de erro médio · 🤖 sem dados da IA para comparar
+                            <Users {...ICO_CHIP} />{num(acc.team_mape)}% de erro médio · <Bot {...ICO_CHIP} />sem dados da IA para comparar
                           </span>}
-                      <span className="acc-explain">👥 Equipe: mediana da votação × horas reais · 🤖 IA: sugestão automática × horas reais — menor % = estimativa mais próxima da realidade</span>
+                      <span className="acc-explain">
+                        <Users {...ICO_CHIP} />Equipe: mediana da votação × horas reais · <Bot {...ICO_CHIP} />IA: sugestão automática × horas reais — menor % = estimativa mais próxima da realidade
+                      </span>
                       <span className="acc-n">erro percentual médio absoluto (MAPE) · n = {acc.team_n} histórias (equipe) · {acc.ai_n} (IA){acc.ai_n !== acc.team_n ? ' — os n diferem porque a IA só sugere quando há histórico de horas reais' : ''}</span>
                     </div>
                     <div className="vel-chart acc-chart">
@@ -1491,7 +1666,7 @@ function App() {
 
             {/* 3 — Evolução do aprendizado */}
             <div className="dash-card dash-card--wide">
-              <h3 className="dash-title">🧠 Evolução do Aprendizado — Delta Planejado × Real (SP)</h3>
+              <h3 className="dash-title"><Brain {...ICO} />Evolução do Aprendizado — Delta Planejado × Real (SP)</h3>
               <p className="dash-sub">Diferença média entre o esforço planejado (SP) e o realmente executado por sprint — a tese do aprendizado contínuo é que este erro caia ao longo das sprints</p>
               {deltaSprints.length === 0
                 ? <div className="dash-empty">O delta planejado × real aparece após fechar sprints com <strong>esforço real</strong> registrado na retrospectiva.</div>
@@ -1499,10 +1674,10 @@ function App() {
                     {trendDelta != null && (
                       <div className={`trend-badge ${trendDelta < 0 ? 'trend-badge--good' : trendDelta > 0 ? 'trend-badge--bad' : ''}`}>
                         {trendDelta < 0
-                          ? <>↘ O erro médio caiu de {num(deltaSprints[0].sp_delta_pct)}% para {num(deltaSprints[deltaSprints.length - 1].sp_delta_pct)}% — as diretrizes de calibragem estão surtindo efeito.</>
+                          ? <><TrendingDown {...ICO} />O erro médio caiu de {num(deltaSprints[0].sp_delta_pct)}% para {num(deltaSprints[deltaSprints.length - 1].sp_delta_pct)}% — as diretrizes de calibragem estão surtindo efeito.</>
                           : trendDelta > 0
-                            ? <>↗ O erro médio subiu de {num(deltaSprints[0].sp_delta_pct)}% para {num(deltaSprints[deltaSprints.length - 1].sp_delta_pct)}% — revise as diretrizes de calibragem.</>
-                            : <>→ Erro médio estável em {num(deltaSprints[0].sp_delta_pct)}%.</>}
+                            ? <><TrendingUp {...ICO} />O erro médio subiu de {num(deltaSprints[0].sp_delta_pct)}% para {num(deltaSprints[deltaSprints.length - 1].sp_delta_pct)}% — revise as diretrizes de calibragem.</>
+                            : <><Minus {...ICO} />Erro médio estável em {num(deltaSprints[0].sp_delta_pct)}%.</>}
                         {deltaSprints.length <= 3 && <span className="trend-sample"> Amostra pequena ({deltaSprints.length} sprints) — acompanhe a tendência nas próximas sprints.</span>}
                       </div>
                     )}
@@ -1524,7 +1699,7 @@ function App() {
                       <div className="learn-list">
                         {learnings.map(s => (
                           <div key={s.id} className="learn-item">
-                            <span className="learn-sprint">🧠 {s.name}</span>
+                            <span className="learn-sprint"><Brain {...ICO_CHIP} />{s.name}</span>
                             <p className="learn-text">{s.ai_learnings}</p>
                           </div>
                         ))}
@@ -1535,7 +1710,7 @@ function App() {
 
             {/* 4 — Projeção de conclusão */}
             <div className="dash-card dash-card--wide">
-              <h3 className="dash-title">🔮 Projeção de Conclusão do Backlog</h3>
+              <h3 className="dash-title"><Telescope {...ICO} />Projeção de Conclusão do Backlog</h3>
               {!avg
                 ? <div className="dash-empty">Sem velocity ainda — feche a primeira sprint para habilitar a projeção.</div>
                 : (br.total_sp || 0) <= 0
@@ -1561,7 +1736,6 @@ function App() {
       <div className="view-header">
         <div><h2 className="view-title">Histórico & Memória</h2>
           <p className="view-sub">Aprendizados acumulados e contexto estratégico da organização</p></div>
-        <button className="btn-danger-outline" onClick={() => setShowResetModal(true)}>🗑 Resetar Banco</button>
       </div>
       <div className="history-grid">
         <div className="h-left">
@@ -1575,7 +1749,9 @@ function App() {
                     <div className="tl-body">
                       <div className="tl-head"><h4>{s.name}</h4><span className={`status-chip sc-${s.status}`}>{s.status}</span></div>
                       <p className="tl-meta">{s.feature_count} features{s.created_at ? ` · ${fmt(s.created_at)}` : ''}</p>
-                      {s.ai_learnings && <div className="tl-learning"><span>🧠</span><p>{s.ai_learnings}</p></div>}
+                      {s.ai_learnings && (
+                        <div className="tl-learning"><Brain {...ICO} /><p>{s.ai_learnings}</p></div>
+                      )}
                     </div>
                   </div>
                 ))}
@@ -1589,7 +1765,7 @@ function App() {
             onChange={e => setStrategicContext(e.target.value)}
             placeholder="# OBJETIVOS ESTRATÉGICOS..." />
           <button className="btn-primary" style={{ marginTop:'.75rem' }} onClick={handleSaveContext} disabled={contextSaving}>
-            {contextSaving ? '✓ Salvo!' : '💾 Salvar Contexto'}
+            {contextSaving ? <><Check {...ICO_BTN} />Salvo!</> : <><Save {...ICO_BTN} />Salvar Contexto</>}
           </button>
 
           <div className="weights-panel">
@@ -1603,19 +1779,40 @@ function App() {
                 <span className="weight-pct">{weights[k]}%</span>
               </div>
             ))}
-            <p className="weights-warn">⚠️ Os novos pesos valem a partir da <strong>próxima priorização</strong> — resultados e sprints já existentes não são recalculados.</p>
+            <p className="weights-warn">
+              <TriangleAlert {...ICO_CHIP} />
+              Os novos pesos valem a partir da <strong>próxima priorização</strong> — resultados e sprints já existentes não são recalculados.
+            </p>
             <div className="weights-actions">
-              <button className="btn-outline" onClick={() => setWeights({ q: 40, s: 40, e: 20 })}>↩ Restaurar padrão (40/40/20)</button>
+              <button className="btn-outline" onClick={() => setWeights({ q: 40, s: 40, e: 20 })}>
+                <RotateCcw {...ICO_BTN} />Restaurar padrão (40/40/20)
+              </button>
               <button className="btn-primary" onClick={handleSaveWeights} disabled={weightsSaving}>
-                {weightsSaving ? '✓ Salvo!' : '💾 Salvar Pesos'}
+                {weightsSaving ? <><Check {...ICO_BTN} />Salvo!</> : <><Save {...ICO_BTN} />Salvar Pesos</>}
               </button>
             </div>
           </div>
         </div>
       </div>
+
+      {/* Ação destrutiva fora do cabeçalho: aquele slot é usado por ações benignas
+          nas outras abas (ex.: Baixar Template) e o gesto automático é um risco em demo. */}
+      <div className="danger-zone">
+        <div className="dz-text">
+          <h4 className="dz-title"><TriangleAlert {...ICO} />Zona de perigo</h4>
+          <p className="dz-desc">
+            Apaga permanentemente todas as sprints, features, aprendizados e priorizações salvas.
+            Não há como desfazer.
+          </p>
+        </div>
+        <button className="btn-danger-outline" onClick={() => setShowResetModal(true)}>
+          <Trash2 {...ICO_BTN} />Resetar Banco
+        </button>
+      </div>
+
       {showResetModal && (
         <div className="modal-overlay"><div className="modal-box">
-          <h3>⚠️ Resetar banco de dados?</h3>
+          <h3><TriangleAlert {...ICO_BTN} className="modal-ico modal-ico--danger" />Resetar banco de dados?</h3>
           <p>Todas as sprints, features e aprendizados serão <strong>permanentemente apagados</strong>.</p>
           <div className="modal-actions">
             <button className="btn-outline" onClick={() => setShowResetModal(false)}>Cancelar</button>
@@ -1661,7 +1858,7 @@ function App() {
         ))}
       </div>
       <div className="meth-cycle">
-        <h3>🔄 Ciclo de Aprendizado Contínuo (Human-in-the-loop)</h3>
+        <h3><RefreshCw {...ICO} />Ciclo de Aprendizado Contínuo (Human-in-the-loop)</h3>
         <div className="cycle-steps">
           {[['Planning','Upload do backlog · priorização híbrida com contexto histórico injetado automaticamente'],
             ['Execução','Sprint em andamento · equipe desenvolve as features na ordem priorizada'],
@@ -1684,21 +1881,32 @@ function App() {
     <div className="app-wrap">
       <header className="topbar">
         <div className="topbar-l">
-          <span className="logo-mark">HAPM</span>
+          <HapmLogo />
           <div className="logo-txt">
+            <span className="logo-brand">HAPM</span>
             <span className="logo-name">Hybrid AI-based Prioritization Model</span>
             <span className="logo-ver">João Vitor Lopes · TCC 2026</span>
           </div>
         </div>
-        <div className="topbar-r"><OllamaBadge /><button className="theme-toggle" onClick={toggleTheme}>{theme==='light'?'🌙':'☀️'}</button></div>
+        <div className="topbar-r">
+          <OllamaBadge />
+          <button className="theme-toggle" onClick={toggleTheme}
+            aria-label={theme === 'light' ? 'Ativar tema escuro' : 'Ativar tema claro'}
+            title={theme === 'light' ? 'Tema escuro' : 'Tema claro'}>
+            {theme === 'light' ? <Moon {...ICO} /> : <Sun {...ICO} />}
+          </button>
+        </div>
       </header>
 
       <nav className="tab-nav">
-        {TABS.map(tab => (
-          <button key={tab.id}
-            className={`tab-btn ${activeTab===tab.id?'tab-active':''} ${tab.highlight?'tab-highlight':''}`}
-            onClick={() => setActiveTab(tab.id)}>
-            {tab.label}
+        {TABS.map(({ id, label, Icon, StatusIcon, statusLabel, highlight }) => (
+          <button key={id}
+            className={`tab-btn ${activeTab===id?'tab-active':''} ${highlight?'tab-highlight':''}`}
+            aria-current={activeTab === id ? 'page' : undefined}
+            onClick={() => setActiveTab(id)}>
+            <Icon {...ICO} />{label}
+            {StatusIcon && <StatusIcon {...ICO_CHIP} className="tab-status" />}
+            {statusLabel && <span className="sr-only"> ({statusLabel})</span>}
           </button>
         ))}
       </nav>
@@ -1715,8 +1923,8 @@ function App() {
       {liveRun && (loading || liveRun.done) && (!viewingLive || activeTab !== 'planning') && (
         <button className={`live-banner ${liveRun.done ? 'live-banner--done' : ''}`} onClick={returnToLive}>
           {liveRun.done
-            ? '✅ Priorização concluída — clique para ver'
-            : <>⏳ Priorização em execução — {liveRun.label} ({processingProgress?.current ?? 0}/{processingProgress?.total ?? '…'} features)</>}
+            ? <><CircleCheck {...ICO} />Priorização concluída — clique para ver</>
+            : <><LoaderCircle {...ICO} className="spin-ico" />Priorização em execução — {liveRun.label} ({processingProgress?.current ?? 0}/{processingProgress?.total ?? '…'} features)</>}
         </button>
       )}
 
@@ -1724,7 +1932,7 @@ function App() {
       {showSprintModal && (
         <div className="modal-overlay">
           <div className="modal-box">
-            <h3>🏃 Nomear Sprint</h3>
+            <h3><Rocket {...ICO_BTN} className="modal-ico" />Nomear Sprint</h3>
             <p>Escolha um nome para identificar esta sprint. Você pode usar o padrão ou personalizar.</p>
             <input className="sprint-name-input" type="text" value={pendingSprintName}
               onChange={e => setPendingSprintName(e.target.value)}
@@ -1732,7 +1940,9 @@ function App() {
               autoFocus />
             <div className="modal-actions">
               <button className="btn-outline" onClick={() => setShowSprintModal(false)}>Cancelar</button>
-              <button className="btn-primary" onClick={handleStartSprint}>Iniciar Sprint</button>
+              <button className="btn-primary" onClick={handleStartSprint}>
+                <Rocket {...ICO_BTN} />Iniciar Sprint
+              </button>
             </div>
           </div>
         </div>

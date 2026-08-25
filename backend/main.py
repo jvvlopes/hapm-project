@@ -83,6 +83,9 @@ class CreateSprintRequest(BaseModel):
 class PrioritizationRename(BaseModel):
     name: str
 
+class GlobalInclusionRequest(BaseModel):
+    ranks: List[int] = []   # ranks no backlog global; conjunto desejado (idempotente)
+
 class WeightsUpdate(BaseModel):
     quantitative_weight: float
     semantic_weight:     float
@@ -348,6 +351,45 @@ def _rerank(items: list) -> list:
     return items
 
 
+def _item_key(it: dict) -> str:
+    """Identidade de um item entre CÓPIAS (draft × backlog global) — o rank muda de um lado
+    para o outro. Mesma convenção de chave do cache semântico: título + descrição."""
+    return f"{(it.get('title') or '').strip().lower()}::{(it.get('description') or '').strip().lower()}"
+
+
+def _score_of(it: dict) -> float:
+    try:
+        return float(it.get("final_priority_score") or 0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _remove_from_global_leftover(db: Session, keys: set) -> int:
+    """Tira do backlog global os itens que foram promovidos a sprint por OUTRA priorização
+    (incorporação + seleção). Global vazio → excluído, como na promoção parcial dele mesmo."""
+    glob = _get_global_leftover(db)
+    if not glob or not keys:
+        return 0
+    try:
+        gfull = json.loads(glob.result_json)
+        gitems = gfull.get("backlog", [])
+    except (json.JSONDecodeError, TypeError):
+        return 0
+    remaining = [it for it in gitems if _item_key(it) not in keys]
+    removed = len(gitems) - len(remaining)
+    if not removed:
+        return 0
+    if remaining:
+        gfull["backlog"] = _rerank(remaining)
+        glob.result_json = json.dumps(gfull, ensure_ascii=False)
+        logger.info(f"Backlog global: {removed} item(ns) removido(s) — promovidos via outra priorização.")
+    else:
+        db.delete(glob)
+        db.flush()   # o append de sobras logo abaixo precisa enxergar o global já removido
+        logger.info("Backlog global esvaziado após promoção dos itens incorporados — excluído.")
+    return removed
+
+
 def _append_to_global_leftover(db: Session, items: list, source_name: str, weight_conf=None):
     """Anexa itens ao backlog global único (criando-o se não existir). Marca a análise como
     não-unificada quando mistura rodadas de Min-Max distintas (scores não comparáveis)."""
@@ -455,6 +497,59 @@ async def rename_prioritization(prio_id: int, data: PrioritizationRename, db: Se
     return {"message": "Priorização renomeada.", "id": p.id, "name": p.name}
 
 
+@app.put("/prioritizations/{prio_id}/global-items", tags=["Priorização"])
+async def set_global_items(prio_id: int, data: GlobalInclusionRequest, db: Session = Depends(get_db)):
+    """Define QUAIS itens do backlog global estão incorporados a esta priorização de upload.
+
+    Operação de CONJUNTO (idempotente): recebe os ranks desejados no global e o draft passa a
+    conter exatamente esses — desmarcar remove. A incorporação é uma CÓPIA: o item só sai do
+    global quando a sprint é promovida com ele selecionado (`_remove_from_global_leftover`).
+    Misturar rodadas de Min-Max distintas zera a comparabilidade → `unified_analysis=False`."""
+    p = db.query(Prioritization).filter(Prioritization.id == prio_id).first()
+    if not p:
+        raise HTTPException(404, "Priorização não encontrada.")
+    if p.status == "promoted":
+        raise HTTPException(409, "Priorização já promovida a sprint — não aceita novos itens.")
+    if p.origin == "leftover":
+        raise HTTPException(400, "O backlog global não pode incorporar a si mesmo.")
+
+    try:
+        full = json.loads(p.result_json)
+        items = full.get("backlog", [])
+    except (json.JSONDecodeError, TypeError):
+        raise HTTPException(400, "Resultado armazenado inválido.")
+
+    own = [it for it in items if not it.get("from_global")]   # itens do próprio upload
+    own_keys = {_item_key(it) for it in own}
+
+    glob = _get_global_leftover(db)
+    wanted = set(data.ranks or [])
+    incorporated = []
+    if glob and wanted:
+        try:
+            gitems = json.loads(glob.result_json).get("backlog", [])
+        except (json.JSONDecodeError, TypeError):
+            gitems = []
+        for it in gitems:
+            if it.get("priority_rank") in wanted and _item_key(it) not in own_keys:
+                copy = dict(it)
+                copy["from_global"] = True
+                copy.setdefault("source_name", glob.name)
+                incorporated.append(copy)
+
+    merged = own + incorporated
+    merged.sort(key=_score_of, reverse=True)
+    full["backlog"] = _rerank(merged)
+    # Sem itens do global, o conjunto voltou a ser de uma única rodada → comparável de novo
+    full["unified_analysis"] = not incorporated
+    p.result_json = json.dumps(full, ensure_ascii=False)
+    db.commit()
+    logger.info(f"Priorização #{p.id} ('{p.name}'): {len(incorporated)} item(ns) do backlog global "
+                f"incorporado(s) — total {len(merged)}.")
+    return {"message": "Itens do backlog global atualizados.", "id": p.id,
+            "included": len(incorporated), "total": len(merged), "result": full}
+
+
 @app.post("/prioritizations/{prio_id}/reprioritize", tags=["Priorização"])
 async def reprioritize(prio_id: int, db: Session = Depends(get_db)):
     """Reexecuta o pipeline completo (semântico + quantitativo + fusão) sobre os itens armazenados,
@@ -554,9 +649,19 @@ async def create_sprint(data: CreateSprintRequest, db: Session = Depends(get_db)
             else:
                 prio.status = "promoted"
                 prio.sprint_id = new_sprint.id
-                # Itens não selecionados vão para o backlog global único — nada do ranking se perde
-                if leftover_items:
-                    _append_to_global_leftover(db, leftover_items, source_name=prio.name,
+
+                # Itens que vieram do backlog global (incorporados nesta priorização):
+                #   selecionados  → saem do global (a cópia virou sprint; manter duplicaria)
+                #   não marcados  → permanecem lá, e NÃO voltam pelo append (seria duplicata)
+                selected_items = [it for it in all_items if it.get("priority_rank") in selected_ranks]
+                promoted_from_global = {_item_key(it) for it in selected_items if it.get("from_global")}
+                if promoted_from_global:
+                    _remove_from_global_leftover(db, promoted_from_global)
+
+                # Sobras do próprio upload vão para o backlog global — nada do ranking se perde
+                own_leftover = [it for it in leftover_items if not it.get("from_global")]
+                if own_leftover:
+                    _append_to_global_leftover(db, own_leftover, source_name=prio.name,
                                                weight_conf=full.get("weight_configuration"))
 
     db.commit()

@@ -1,28 +1,28 @@
 # CONTEXTO ESTRATÉGICO — SISTEMA PAR / MEC
-# CENÁRIO 2: GESTÃO FINANCEIRA E PRESTAÇÃO DE CONTAS
+# CENÁRIO 3: FORMAÇÃO E CAPACITAÇÃO DE GESTORES
 
 ## OBJETIVO ESTRATÉGICO [PESO: CRÍTICO]
-Garantir transparência, rastreabilidade e conformidade no uso dos recursos federais destinados ao PAR, reduzindo irregularidades e o tempo de análise de prestações de contas.
+Ampliar a capacidade técnica dos gestores municipais e estaduais no uso do PAR, reduzindo erros operacionais e aumentando a qualidade das ações pactuadas.
 
 ## META PRINCIPAL
-Reduzir em 50% o tempo médio de análise de prestação de contas e zerar pendências de municípios inadimplentes até junho de 2026.
+Capacitar 80% dos gestores municipais no uso do sistema PAR e reduzir em 35% os erros de preenchimento até dezembro de 2025.
 
 ## OBJETIVOS ESPECÍFICOS (com prioridade)
-1. OE-01 [ALTA] Transparência financeira total (prazo Jun/2026).
-2. OE-02 [ALTA] Prestação de contas digital sem papel (prazo Mar/2026).
-3. OE-03 [ALTA] Redução de glosas e irregularidades (prazo Dez/2025) — funcionalidades de validação automática de documentos fiscais são centrais para a meta principal.
-4. OE-04 [MÉDIA] Compliance com controle externo — CGU e Tribunais de Contas (prazo Abr/2026).
+1. OE-01 [ALTA] Capacitação universal dos gestores PAR (prazo Dez/2025).
+2. OE-02 [ALTA] Suporte contextual dentro do próprio sistema (prazo Set/2025).
+3. OE-03 [MÉDIA] Engajamento e motivação dos usuários (prazo Nov/2025).
+4. OE-04 [MÉDIA] Integração com o ecossistema de formação do MEC — Plataforma Freire e AVAMEC (prazo Out/2025).
 
 ## RESTRIÇÕES OBRIGATÓRIAS [PESO: CRÍTICO]
-- Conformidade com a Lei de Responsabilidade Fiscal.
-- Integração com SIAFI/SICON.
-- Publicação obrigatória de dados no Portal da Transparência: trata-se de exigência normativa, não de funcionalidade opcional.
+- Integração com Plataforma Freire e AVAMEC.
+- Conteúdo acessível para diferentes níveis de letramento digital.
+- Disponibilidade em dispositivos móveis.
 
 ## RISCOS MAPEADOS (usar para calibrar risco técnico)
+- Baixa adesão dos municípios ao sistema (impacto Alto, probabilidade Média) — funcionalidades de suporte contextual e capacitação no fluxo de trabalho mitigam este risco.
 - Instabilidade de integração com sistemas legados (impacto Alto, probabilidade Alta).
 - Falta de infraestrutura de TI nos municípios (impacto Alto, probabilidade Alta).
-- Mudança de legislação durante o desenvolvimento (impacto Médio, probabilidade Baixa).
 
 ## CRITÉRIOS DE DESEMPATE
-- Funcionalidades ligadas à redução do tempo de análise de prestação de contas e à redução de glosas prevalecem, pois respondem diretamente à meta principal.
-- Exigências legais e de compliance (transparência, LRF) prevalecem sobre funcionalidades de conveniência.
+- Funcionalidades que reduzem erros de preenchimento no momento do uso (aprendizagem no fluxo de trabalho) prevalecem sobre formação desacoplada do sistema.
+- Restrições obrigatórias (integração Freire/AVAMEC, mobile, acessibilidade) prevalecem sobre recursos de engajamento opcional, como gamificação.

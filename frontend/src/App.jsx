@@ -35,6 +35,11 @@ const LOG_ICONS = {
   error:         CircleX,
 };
 
+// Identidade de um item entre CÓPIAS (draft × backlog global) — o rank difere de um lado
+// para o outro. Precisa bater exatamente com `_item_key()` do backend.
+const itemKey = (it) =>
+  `${(it?.title || '').trim().toLowerCase()}::${(it?.description || '').trim().toLowerCase()}`;
+
 // ─── Logo HAPM ───────────────────────────────────────────────────────────────
 // Os três motores (Quantitativo, Semântico, Estratégico) convergindo em um único
 // indicador de prioridade. Usa as variáveis de cor do design system (light/dark).
@@ -210,6 +215,11 @@ function App() {
   const [editingPrioName, setEditingPrioName] = useState('');
   const [deletePrioId, setDeletePrioId]       = useState(null);
 
+  // Incorporação de pendências do backlog global a uma priorização de upload
+  const [globalItems, setGlobalItems] = useState([]);
+  const [globalOpen, setGlobalOpen]   = useState(false);
+  const [globalBusy, setGlobalBusy]   = useState(false);
+
   // Execução ao vivo (upload/repriorização) — independente do que está sendo visualizado
   const [liveRun, setLiveRun] = useState(null);   // { source:'upload'|'reprioritize', prioId, label, done, result, resultPrioId }
   const [viewingLive, setViewingLiveState] = useState(true);
@@ -349,6 +359,24 @@ function App() {
   const fetchPrioritizations = async () => {
     try { const r = await fetch(`${API}/prioritizations`); setPrioritizations(await r.json()); } catch {}
   };
+
+  // Backlog global: existe no máximo um. Seus itens ficam disponíveis para incorporação
+  // enquanto uma priorização de upload estiver aberta na tabela de resultados.
+  const globalPrio = prioritizations.find(p => p.origin === 'leftover');
+  useEffect(() => {
+    const gid = globalPrio?.id;
+    if (!gid) { setGlobalItems([]); return; }
+    let cancelled = false;
+    (async () => {
+      try {
+        const r = await fetch(`${API}/prioritizations/${gid}`);
+        if (!r.ok) return;
+        const d = await r.json();
+        if (!cancelled) setGlobalItems(d.result?.backlog || []);
+      } catch {}
+    })();
+    return () => { cancelled = true; };
+  }, [globalPrio?.id, globalPrio?.item_count]);
 
   const loadPrioritization = async (id) => {
     if (loading && liveRun?.prioId === id) { returnToLive(); return; }   // clicar no item em execução volta ao vivo
@@ -550,6 +578,41 @@ function App() {
     setSelectedRanks(prev => prev.size === (results?.backlog?.length || 0)
       ? new Set()
       : new Set((results?.backlog || []).map(i => i.priority_rank)));
+  };
+
+  // ── Incorporação de pendências do backlog global ───────────────────────────
+  // Quais itens do global já estão dentro da priorização aberta (casa por título+descrição:
+  // o rank do item muda ao entrar no draft, então não serve como identidade).
+  const includedKeys = new Set((results?.backlog || []).filter(i => i.from_global).map(itemKey));
+
+  const toggleGlobalItem = async (rank) => {
+    if (!currentPrioritizationId || globalBusy || loading) return;
+    const ranks = new Set(globalItems.filter(it => includedKeys.has(itemKey(it))).map(it => it.priority_rank));
+    ranks.has(rank) ? ranks.delete(rank) : ranks.add(rank);
+
+    // O backend reordena por score e reatribui ranks — a seleção de escopo precisa ser
+    // remapeada por identidade, senão marcaria as features erradas.
+    const prevKeys    = new Set((results?.backlog || []).map(itemKey));
+    const prevSelKeys = new Set(selectedItems.map(itemKey));
+
+    setGlobalBusy(true);
+    try {
+      const r = await fetch(`${API}/prioritizations/${currentPrioritizationId}/global-items`, {
+        method:'PUT', headers:{'Content-Type':'application/json'},
+        body: JSON.stringify({ ranks: [...ranks] }),
+      });
+      if (r.ok) {
+        const d = await r.json();
+        const backlog = d.result?.backlog || [];
+        setResults(d.result);
+        setSelectedRanks(new Set(backlog
+          .filter(i => prevKeys.has(itemKey(i)) ? prevSelKeys.has(itemKey(i)) : true)   // recém-incorporado entra marcado
+          .map(i => i.priority_rank)));
+        setExpandedRow(null);
+        fetchPrioritizations();
+      }
+    } catch {}
+    setGlobalBusy(false);
   };
 
   // ── Sprint name modal ──────────────────────────────────────────────────────
@@ -895,9 +958,13 @@ function App() {
   const viewedPrio     = prioritizations.find(p => p.id === currentPrioritizationId);
   const viewedPromoted = viewedPrio?.status === 'promoted';
 
-  // Backlog global com itens de 2+ origens sem análise unificada → scores de rodadas Min-Max distintas
-  const distinctSources = new Set((results?.backlog || []).map(i => i.source_name).filter(Boolean));
-  const mixedOrigins    = distinctSources.size >= 2 && !results?.unified_analysis;
+  // Itens de rodadas Min-Max distintas no mesmo conjunto → scores não comparáveis.
+  // O backend é a fonte da verdade: seta o flag ao fundir origens e o limpa ao repriorizar.
+  const mixedOrigins = results?.unified_analysis === false;
+
+  // Bloco de incorporação: só faz sentido em priorização de upload ainda em rascunho
+  const canIncludeGlobal = !!viewedPrio && viewedPrio.origin !== 'leftover'
+                           && viewedPrio.status === 'draft' && globalItems.length > 0;
 
   // ── PLANNING VIEW ──────────────────────────────────────────────────────────
   const PlanningView = (
@@ -1082,10 +1149,55 @@ function App() {
             <div className="alert alert--warn mixed-warn" role="status">
               <TriangleAlert {...ICO} className="alert-ico" />
               <span>Itens de priorizações diferentes — os scores não são diretamente comparáveis. Repriorize com IA para unificar a análise.</span>
-              {viewedPrio?.origin === 'leftover' && !loading && (
+              {viewedPrio?.status === 'draft' && !loading && (
                 <button className="pz-reprio-btn" onClick={() => handleReprioritize(viewedPrio)}>
                   <RefreshCw {...ICO_CHIP} />Repriorizar com IA
                 </button>
+              )}
+            </div>
+          )}
+
+          {/* Puxar pendências acumuladas para dentro do escopo que está sendo montado.
+              A incorporação é cópia: o item só sai do global se a sprint for promovida com ele. */}
+          {canIncludeGlobal && !viewedPromoted && (
+            <div className="gi-block">
+              <button className="gi-head" onClick={() => setGlobalOpen(o => !o)}
+                      aria-expanded={globalOpen} aria-controls="gi-list">
+                <span className="gi-head-title">
+                  <Package {...ICO} />Incluir pendências do Backlog Global
+                </span>
+                <span className="gi-head-meta">
+                  {globalItems.length} pendente{globalItems.length > 1 ? 's' : ''}
+                  {includedKeys.size > 0 && <> · <strong>{includedKeys.size} incorporado{includedKeys.size > 1 ? 's' : ''}</strong></>}
+                  {globalOpen ? <ChevronUp {...ICO} /> : <ChevronDown {...ICO} />}
+                </span>
+              </button>
+              {globalOpen && (
+                <div className="gi-list" id="gi-list">
+                  <p className="gi-hint">
+                    Marcar um item o traz para a tabela desta priorização, onde ele participa da seleção
+                    de escopo e do cálculo de capacidade. Ele só sai do Backlog Global se a sprint for
+                    iniciada com ele marcado.
+                  </p>
+                  {globalItems.map(it => {
+                    const on = includedKeys.has(itemKey(it));
+                    return (
+                      <label key={it.priority_rank} className={`gi-item ${on ? 'gi-item--on' : ''}`}>
+                        <input type="checkbox" className="row-check" checked={on} disabled={globalBusy || loading}
+                               onChange={() => toggleGlobalItem(it.priority_rank)} />
+                        <span className="gi-title">{it.title}</span>
+                        {it.source_name && (
+                          <span className="pz-src-chip" title={`Origem: ${it.source_name}`}>{it.source_name}</span>
+                        )}
+                        <span className="gi-score" title="Score da rodada em que foi priorizado">
+                          {fmtN(it.final_priority_score)}
+                        </span>
+                        <span className="gi-sp">{fmtN(it.effort_story_points)} SP</span>
+                      </label>
+                    );
+                  })}
+                  {globalBusy && <div className="gi-busy"><span className="spinner" />atualizando priorização…</div>}
+                </div>
               )}
             </div>
           )}

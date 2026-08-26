@@ -40,6 +40,28 @@ const LOG_ICONS = {
 const itemKey = (it) =>
   `${(it?.title || '').trim().toLowerCase()}::${(it?.description || '').trim().toLowerCase()}`;
 
+// Duração legível para os tempos do log (estimado e decorrido)
+const fmtDur = (secs) => {
+  const n = Math.max(0, Math.round(secs || 0));
+  if (n < 60) return `${n}s`;
+  const m = Math.floor(n / 60), r = n % 60;
+  return r ? `${m}min ${r}s` : `${m}min`;
+};
+
+// ── Nomes de priorização ─────────────────────────────────────────────────────
+// O backend deriva o nome do arquivo quando nenhum é informado; a checagem de
+// colisão aqui é só para AVISAR — nunca bloqueia a execução.
+const normName   = (s) => (s || '').trim().toLowerCase();
+const baseNameOf = (filename) => (filename || '').replace(/\.[^.]+$/, '').trim() || 'Nova Priorização';
+
+const suggestFreeName = (base, existing) => {
+  const taken = new Set((existing || []).map(p => normName(p.name)));
+  if (!taken.has(normName(base))) return base;
+  let n = 2;
+  while (taken.has(normName(`${base} (${n})`))) n++;
+  return `${base} (${n})`;
+};
+
 // ─── Logo HAPM ───────────────────────────────────────────────────────────────
 // Os três motores (Quantitativo, Semântico, Estratégico) convergindo em um único
 // indicador de prioridade. Usa as variáveis de cor do design system (light/dark).
@@ -203,6 +225,8 @@ function App() {
   const [loading, setLoading]       = useState(false);
   const [processingLogs, setProcessingLogs] = useState([]);
   const [processingProgress, setProcessingProgress] = useState(null);
+  const [batchWait, setBatchWait] = useState(null);   // { elapsed, eta } durante a chamada em lote
+  const [prioName, setPrioName]   = useState('');     // nome escolhido para desambiguar homônimas
   const [results, setResults]       = useState(null);
   const [expandedRow, setExpandedRow] = useState(null);
   const [selectedRanks, setSelectedRanks] = useState(new Set());
@@ -480,9 +504,22 @@ function App() {
           const ev = JSON.parse(line.slice(6));
           if (ev.type === 'start') {
             setProcessingProgress({ current:0, total:ev.total });
+            setBatchWait(null);
             addLog(`Iniciando análise de ${ev.total} features com Ollama/${modelName}`, 'start');
-            addLog(`Tempo estimado: ~${ev.total * 35}s (${ev.total} features × ~35s cada)`, 'info');
+            if (ev.eta_seconds) {
+              // Premissa declarada: sem detectar o modo de execução, a estimativa é a de CPU
+              const basis = ev.eta_basis === 'gpu'  ? 'medido com offload em GPU'
+                          : ev.eta_basis === 'cpu'  ? 'medido em CPU'
+                          : 'estimativa de CPU — modo de execução não detectado';
+              addLog(`Tempo estimado: ~${fmtDur(ev.eta_seconds)} — análise comparativa em lote, chamada única (${basis})`, 'info');
+            }
+          } else if (ev.type === 'batch_progress') {
+            setBatchWait({ elapsed: ev.elapsed, eta: ev.eta_seconds });
+          } else if (ev.type === 'batch_done') {
+            setBatchWait(null);
+            addLog(`Lote concluído em ${fmtDur(ev.elapsed)}.`, 'success');
           } else if (ev.type === 'analyzing') {
+            setBatchWait(null);
             setProcessingProgress({ current:ev.current-1, total:ev.total, feature:ev.feature });
             addLog(`[${ev.current}/${ev.total}] Analisando: "${ev.feature}"`, 'progress');
           } else if (ev.type === 'feature_done') {
@@ -497,6 +534,7 @@ function App() {
             addLog(ev.message, 'step');
           } else if (ev.type === 'complete') {
             setProcessingProgress(p => ({ ...p, current:p?.total ?? 0 }));
+            setBatchWait(null);
             addLog(`Priorização concluída! ${ev.result.backlog.length} features ranqueadas.`, 'complete');
             setLoading(false);
             fetchPrioritizations();
@@ -517,22 +555,24 @@ function App() {
 
   const handleUpload = async () => {
     if (!file || loading) return;
+    const chosenName = prioName.trim();
     setLoading(true); setProcessingLogs([]); setResults(null); setProcessingProgress(null); setExpandedRow(null);
-    setCurrentPrioritizationId(null);
-    setLiveRun({ source:'upload', prioId:null, label:file.name, done:false, result:null, resultPrioId:null });
+    setBatchWait(null); setCurrentPrioritizationId(null);
+    setLiveRun({ source:'upload', prioId:null, label:chosenName || file.name, done:false, result:null, resultPrioId:null });
     setViewingLive(true);
     const formData = new FormData(); formData.append('file', file);
+    if (chosenName) formData.append('name', chosenName);   // vazio → backend deriva do arquivo
     try {
       const response = await fetch(`${API}/upload-and-prioritize`, { method:'POST', body:formData });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       await consumePrioritizationStream(response);
-    } catch (error) { addLog(`Erro: ${error.message}`, 'error'); setLoading(false); setLiveRun(null); }
+    } catch (error) { addLog(`Erro: ${error.message}`, 'error'); setLoading(false); setLiveRun(null); setBatchWait(null); }
   };
 
   const handleReprioritize = async (p) => {
     if (loading) return;
     setLoading(true); setProcessingLogs([]); setResults(null); setProcessingProgress(null); setExpandedRow(null); setFile(null);
-    setCurrentPrioritizationId(null);
+    setBatchWait(null); setCurrentPrioritizationId(null);
     setLiveRun({ source:'reprioritize', prioId:p.id, label:p.name, done:false, result:null, resultPrioId:null });
     setViewingLive(true);
     addLog(`Repriorizando "${p.name}" com o contexto estratégico e as diretrizes de calibragem atuais…`, 'start');
@@ -544,7 +584,7 @@ function App() {
         setLoading(false); setLiveRun(null); return;
       }
       await consumePrioritizationStream(response);
-    } catch (error) { addLog(`Erro: ${error.message}`, 'error'); setLoading(false); setLiveRun(null); }
+    } catch (error) { addLog(`Erro: ${error.message}`, 'error'); setLoading(false); setLiveRun(null); setBatchWait(null); }
   };
 
   // Volta à visão ao vivo (execução em andamento ou resultado recém-concluído)
@@ -907,7 +947,7 @@ function App() {
   ];
 
   // ── LogPanel component ─────────────────────────────────────────────────────
-  const LogPanel = ({ logs, loading: busy, progress, title }) => (
+  const LogPanel = ({ logs, loading: busy, progress, title, wait }) => (
     <div className="log-panel">
       <div className="log-header">
         <div className="log-header-l">
@@ -919,6 +959,19 @@ function App() {
       {progress && (
         <div className="prog-track">
           <div className="prog-fill" style={{ width:`${Math.round((progress.current/progress.total)*100)}%` }} />
+        </div>
+      )}
+      {/* Sinal de vida durante o lote: tempo decorrido contra o estimado. Não há
+          progresso por história para mostrar — a chamada é única e responde de uma vez. */}
+      {wait && (
+        <div className="log-wait">
+          <Hourglass {...ICO} className="lw-ico" />
+          <span className="lw-txt">
+            Análise comparativa em andamento — chamada única ao Ollama.
+            {' '}Decorrido <strong>{fmtDur(wait.elapsed)}</strong>
+            {wait.eta ? <> de ~<strong>{fmtDur(wait.eta)}</strong> estimados</> : null}.
+            {' '}Os resultados das {progress?.total ?? 0} histórias aparecem todos de uma vez.
+          </span>
         </div>
       )}
       <div className="log-body">
@@ -953,6 +1006,15 @@ function App() {
     .split('\n').map(l => l.replace(/^[#>\-*\s]+/, '').trim()).find(Boolean) || '';
   const hasContext   = ctxPreview.length > 0;
   const ctxUnset     = contextLoaded && !hasContext;   // só avisa depois de confirmar com o backend
+
+  // Colisão de nome, checada na lista já carregada por GET /prioritizations — só avisa,
+  // nunca bloqueia: sem nome informado o backend mantém o comportamento de derivar do arquivo.
+  const uploadBaseName = file ? baseNameOf(file.name) : '';
+  const nameCollisions = uploadBaseName
+    ? prioritizations.filter(p => normName(p.name) === normName(uploadBaseName))
+    : [];
+  const latestCollision = nameCollisions.reduce(
+    (acc, p) => (!acc || (p.created_at || '') > (acc.created_at || '') ? p : acc), null);
 
   // Priorização atualmente exibida na tabela de resultados (se veio de um draft salvo)
   const viewedPrio     = prioritizations.find(p => p.id === currentPrioritizationId);
@@ -1002,7 +1064,17 @@ function App() {
       </div>
 
       <div className={`upload-zone ${loading ? 'upload-zone--busy' : ''}`} onClick={() => !loading && fileInputRef.current?.click()}>
-        <input type="file" ref={fileInputRef} accept=".xlsx,.xls" style={{ display:'none' }} onChange={e => setFile(e.target.files[0])} />
+        <input type="file" ref={fileInputRef} accept=".xlsx,.xls" style={{ display:'none' }}
+          onChange={e => {
+            const chosen = e.target.files[0];
+            setFile(chosen);
+            // Pré-preenche com uma sugestão livre só quando há colisão; sem colisão o
+            // campo fica vazio e o backend deriva o nome do arquivo, como hoje.
+            if (!chosen) { setPrioName(''); return; }
+            const base = baseNameOf(chosen.name);
+            const clashes = prioritizations.some(p => normName(p.name) === normName(base));
+            setPrioName(clashes ? suggestFreeName(base, prioritizations) : '');
+          }} />
         <div className="upload-icon"><FileSpreadsheet {...ICO_LG} /></div>
         <p className="upload-title">{file ? file.name : 'Clique para fazer upload do backlog (.xlsx)'}</p>
         <p className="upload-hint">Colunas: title, description + métricas opcionais (IA preenche as faltantes)</p>
@@ -1011,8 +1083,30 @@ function App() {
             <Play {...ICO_BTN} />Executar Modelo Híbrido HAPM
           </button>
         )}
-        {loading && <div className="upload-busy"><span className="spinner" /><span>Processando com Ollama — cada feature leva ~30–60s</span></div>}
+        {loading && <div className="upload-busy"><span className="spinner" /><span>Processando com Ollama — análise comparativa em lote, chamada única</span></div>}
       </div>
+
+      {/* Aviso de homônima: informativo, fora da zona de upload (um clique lá reabre o
+          seletor de arquivo). A execução segue liberada com ou sem nome informado. */}
+      {file && !loading && nameCollisions.length > 0 && (
+        <div className="alert alert--warn name-dup" role="status">
+          <TriangleAlert {...ICO} className="alert-ico" />
+          <div className="nd-body">
+            <span className="nd-msg">
+              Já {nameCollisions.length === 1 ? 'existe' : 'existem'} <strong>{nameCollisions.length}</strong>{' '}
+              {nameCollisions.length === 1 ? 'priorização' : 'priorizações'} com o nome <strong>{uploadBaseName}</strong>
+              {latestCollision?.created_at && <> — a mais recente de <strong>{fmt(latestCollision.created_at)}</strong></>}.
+              {' '}Ajuste o nome para diferenciar, ou execute assim mesmo.
+            </span>
+            <label className="nd-field">
+              <span className="nd-label">Nome desta priorização</span>
+              <input type="text" className="nd-input" value={prioName}
+                placeholder={uploadBaseName}
+                onChange={e => setPrioName(e.target.value)} />
+            </label>
+          </div>
+        </div>
+      )}
 
       {(prioritizations.length > 0 || (loading && liveRun)) && (
         <div className="pz-section">
@@ -1088,7 +1182,7 @@ function App() {
       )}
 
       {processingLogs.length > 0 && viewingLive && (
-        <LogPanel logs={processingLogs} loading={loading} progress={processingProgress}
+        <LogPanel logs={processingLogs} loading={loading} progress={processingProgress} wait={batchWait}
           title={`Log de Processamento — Ollama/${ollamaStatus?.active_model || 'llama3'}`} />
       )}
 

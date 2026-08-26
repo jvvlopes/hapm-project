@@ -53,6 +53,32 @@ BATCH_TIMEOUT       = 1800.0   # uma chamada grande no lugar de N pequenas (CPU 
 IMPUTE_TOKENS_ITEM = 170
 IMPUTE_TOKENS_BASE = 256
 
+# ─── Modelo de custo do lote ─────────────────────────────────────────────────
+# A arquitetura antiga era uma chamada por história (~35s cada), e a estimativa
+# antiga multiplicava isso. Com a avaliação comparativa existe UMA chamada por
+# fatia: o componente fixo domina e o marginal por história é pequeno.
+# Calibragem medida nesta máquina em CPU (llama3 8B Q4, 6 threads):
+#   8 histórias → ~420s   |   10 histórias → ~450s
+# Duas medidas ⇒ fixo ≈ 300s e marginal ≈ 15s/história.
+BATCH_COST_FIXED_CPU = 300.0
+BATCH_COST_ITEM_CPU  = 15.0
+# Com offload em VRAM o custo cai cerca de uma ordem de grandeza.
+GPU_SPEEDUP_FACTOR   = 10.0
+
+
+def estimate_batch_seconds(n_items: int, on_gpu: bool = False) -> int:
+    """Tempo estimado da avaliação semântica, respeitando o fatiamento —
+    cada fatia de `BATCH_MAX_ITEMS` é uma chamada com seu próprio custo fixo."""
+    if n_items <= 0:
+        return 0
+    total = 0.0
+    for start in range(0, n_items, BATCH_MAX_ITEMS):
+        chunk = min(BATCH_MAX_ITEMS, n_items - start)
+        total += BATCH_COST_FIXED_CPU + BATCH_COST_ITEM_CPU * chunk
+    if on_gpu:
+        total /= GPU_SPEEDUP_FACTOR
+    return int(round(total))
+
 # O llama3 SUPORTA 8192 de contexto, mas o Modelfile não define `num_ctx` e o Ollama
 # cai no default dele (2048/4096). Prompt do lote + geração longa estouram essa janela
 # e o JSON volta truncado — daí a necessidade de mandar `num_ctx` explícito. Só pedimos

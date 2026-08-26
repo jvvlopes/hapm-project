@@ -65,6 +65,29 @@ async def health_check() -> dict:
         return {"status": "error", "detail": str(e)}
 
 
+async def gpu_in_use() -> bool | None:
+    """Detecção barata do modo de execução, via `/api/ps` (metadados, não inferência).
+
+    Returns:
+        True  — há modelo carregado com camadas em VRAM (offload ativo)
+        False — modelo carregado inteiramente em CPU
+        None  — indeterminado (nenhum modelo carregado ainda, ou Ollama fora do ar).
+                O chamador deve assumir CPU e declarar a premissa: superestimar o
+                tempo é preferível a prometer um número que não se cumpre.
+    """
+    try:
+        async with httpx.AsyncClient(timeout=3.0) as client:
+            response = await client.get(f"{OLLAMA_BASE_URL}/api/ps")
+            if response.status_code != 200:
+                return None
+            models = response.json().get("models", [])
+            if not models:
+                return None
+            return any((m.get("size_vram") or 0) > 0 for m in models)
+    except Exception:
+        return None
+
+
 # ─── Geração JSON ──────────────────────────────────────────────────────────────
 
 async def generate_json(

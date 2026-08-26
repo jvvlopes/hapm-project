@@ -338,6 +338,26 @@ textarea, input { font-family: inherit; }
 /* Azul sobre o âmbar fica em 4,46:1 — o sublinhado já sinaliza o link sem a cor */
 .run-config--warn .rc-edit { color: inherit; }
 
+/* AVISO DE NOME DUPLICADO ────────────────────────────────────────────────────
+   Informativo: nunca bloqueia a execução. Aparece entre a zona de upload e a
+   lista de priorizações salvas. */
+.name-dup { margin-bottom: 1rem; }
+.nd-body  { display: flex; flex-direction: column; gap: .6rem; min-width: 0; flex: 1 1 auto; }
+.nd-msg   { font-weight: 600; }
+.nd-field { display: flex; flex-direction: column; gap: .25rem; max-width: 420px; }
+.nd-label {
+  font-size: .72rem; font-weight: 700; letter-spacing: .04em;
+  text-transform: uppercase; color: var(--text-2);
+}
+.nd-input {
+  padding: 8px 10px;
+  background: var(--surface); color: var(--text);
+  border: 1px solid var(--border-strong); border-radius: var(--radius-sm);
+  font-size: .875rem; font-weight: 600;
+}
+.nd-input::placeholder { color: var(--text-3); font-weight: 400; }
+.nd-input:focus { outline: none; border-color: var(--primary); box-shadow: 0 0 0 3px var(--primary-light); }
+
 /* Abaixo do desktop a linha única deixa de caber — quebrar é melhor que truncar */
 @media (max-width: 900px) {
   .run-config { flex-wrap: wrap; }
@@ -381,6 +401,19 @@ textarea, input { font-family: inherit; }
 .log-prog { font-size: 0.75rem; color: #8b949e; font-family: inherit; }
 .prog-track { height: 2px; background: #30363d; }
 .prog-fill  { height: 100%; background: var(--primary); transition: width .3s ease; }
+
+/* Espera do lote: a chamada é única e não emite nada até terminar. Mostra tempo
+   decorrido contra o estimado — paleta fixa do terminal, como o resto do painel. */
+.log-wait {
+  display: flex; align-items: flex-start; gap: 8px;
+  padding: 9px 16px;
+  background: #161b22;
+  border-bottom: 1px solid #30363d;
+  font-size: 0.78rem; line-height: 1.55;
+}
+.lw-ico { color: #d29922; flex-shrink: 0; margin-top: 1px; }
+.lw-txt { color: #c9d1d9; }
+.lw-txt strong { color: #f0f6fc; font-variant-numeric: tabular-nums; }
 .log-body {
   max-height: 260px;
   overflow-y: auto;

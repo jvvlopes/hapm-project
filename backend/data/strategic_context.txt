@@ -1,28 +1,28 @@
 # CONTEXTO ESTRATÉGICO — SISTEMA PAR / MEC
-# CENÁRIO 3: FORMAÇÃO E CAPACITAÇÃO DE GESTORES
+# CENÁRIO 1: DIAGNÓSTICO E MONITORAMENTO
 
 ## OBJETIVO ESTRATÉGICO [PESO: CRÍTICO]
-Ampliar a capacidade técnica dos gestores municipais e estaduais no uso do PAR, reduzindo erros operacionais e aumentando a qualidade das ações pactuadas.
+Fortalecer a capacidade diagnóstica e o monitoramento das ações educacionais pactuadas no PAR, reduzindo o tempo de identificação de desvios e aumentando a precisão das intervenções pedagógicas.
 
 ## META PRINCIPAL
-Capacitar 80% dos gestores municipais no uso do sistema PAR e reduzir em 35% os erros de preenchimento até dezembro de 2025.
+Reduzir em 40% o tempo de preenchimento do diagnóstico municipal e aumentar em 60% a taxa de municípios com monitoramento em dia até dezembro de 2025.
 
 ## OBJETIVOS ESPECÍFICOS (com prioridade)
-1. OE-01 [ALTA] Capacitação universal dos gestores PAR (prazo Dez/2025).
-2. OE-02 [ALTA] Suporte contextual dentro do próprio sistema (prazo Set/2025).
-3. OE-03 [MÉDIA] Engajamento e motivação dos usuários (prazo Nov/2025).
-4. OE-04 [MÉDIA] Integração com o ecossistema de formação do MEC — Plataforma Freire e AVAMEC (prazo Out/2025).
+1. OE-01 [ALTA] Digitalização completa do diagnóstico PAR (prazo Dez/2025).
+2. OE-02 [ALTA] Monitoramento em tempo real das metas (prazo Set/2025).
+3. OE-03 [MÉDIA] Integração com bases de dados nacionais, como o Censo Escolar (prazo Nov/2025).
+4. OE-04 [BAIXA] Rastreabilidade e auditoria das alterações (prazo Out/2025).
 
 ## RESTRIÇÕES OBRIGATÓRIAS [PESO: CRÍTICO]
-- Integração com Plataforma Freire e AVAMEC.
-- Conteúdo acessível para diferentes níveis de letramento digital.
-- Disponibilidade em dispositivos móveis.
+- Integração obrigatória com SIMEC e FNDE.
+- Conformidade com a LGPD.
+- Acessibilidade para municípios com baixa conectividade: funcionalidades que atendam municípios sem internet estável são mandatórias, não opcionais.
 
 ## RISCOS MAPEADOS (usar para calibrar risco técnico)
-- Baixa adesão dos municípios ao sistema (impacto Alto, probabilidade Média) — funcionalidades de suporte contextual e capacitação no fluxo de trabalho mitigam este risco.
 - Instabilidade de integração com sistemas legados (impacto Alto, probabilidade Alta).
-- Falta de infraestrutura de TI nos municípios (impacto Alto, probabilidade Alta).
+- Falta de infraestrutura de TI nos municípios (impacto Alto, probabilidade Alta) — mitigação prevista: modo offline.
+- Baixa adesão dos municípios (impacto Alto, probabilidade Média).
 
 ## CRITÉRIOS DE DESEMPATE
-- Funcionalidades que reduzem erros de preenchimento no momento do uso (aprendizagem no fluxo de trabalho) prevalecem sobre formação desacoplada do sistema.
-- Restrições obrigatórias (integração Freire/AVAMEC, mobile, acessibilidade) prevalecem sobre recursos de engajamento opcional, como gamificação.
+- Funcionalidades que atendem restrições obrigatórias ou mitigam riscos de probabilidade Alta prevalecem sobre ganhos incrementais de conveniência.
+- Funcionalidades que reduzem o tempo de preenchimento do diagnóstico têm prioridade elevada (ligadas diretamente à meta principal).

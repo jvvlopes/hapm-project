@@ -1,7 +1,9 @@
+import asyncio
 import json
 import os
 import io
-from fastapi import FastAPI, UploadFile, File, Depends, HTTPException, Query
+import time
+from fastapi import FastAPI, UploadFile, File, Form, Depends, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse, Response
 from sqlalchemy.orm import Session
@@ -11,9 +13,9 @@ from datetime import datetime
 
 from database.models import init_db, SessionLocal, Sprint, Feature, Prioritization
 from utils.data_parser import excel_to_canonical_json
-from utils.ollama_client import health_check as ollama_health_check
+from utils.ollama_client import health_check as ollama_health_check, gpu_in_use
 from engine.quantitative import process_quantitative
-from engine.semantic import evaluate_semantics, evaluate_semantics_batch
+from engine.semantic import evaluate_semantics, evaluate_semantics_batch, estimate_batch_seconds
 from engine.fusion import fuse_scores
 from engine.retrospective import analyze_sprint_retro
 from engine.estimation import suggest_hours
@@ -210,20 +212,45 @@ async def reset_database(confirm: str = Query("")):
 
 # ─── Priorização com SSE ──────────────────────────────────────────────────────
 
+# Cadência do sinal de vida durante a chamada em lote (que não emite nada até terminar)
+BATCH_HEARTBEAT_SECONDS = 5.0
+
 async def _prioritization_pipeline(backlog_items: list, persist_result):
     """Pipeline completo (semântico → quantitativo → fusão) como stream SSE.
     `persist_result(result) -> prioritization_id` decide onde salvar (draft novo ou existente)."""
     def emit(d): return f"data: {json.dumps(d, ensure_ascii=False)}\n\n"
     system_data = {"weight_configuration": load_weights(), "backlog": backlog_items}
     total = len(backlog_items)
-    yield emit({"type": "start", "total": total})
+
+    on_gpu = await gpu_in_use()          # None = indeterminado → assume CPU e declara a premissa
+    eta    = estimate_batch_seconds(total, on_gpu is True)
+    yield emit({"type": "start", "total": total, "eta_seconds": eta,
+                "eta_basis": "gpu" if on_gpu else ("cpu" if on_gpu is False else "cpu_assumed")})
 
     # Avaliação semântica COMPARATIVA: o backlog inteiro vai numa chamada só e popula o
     # cache do motor. Item a item o llama3 satura na resposta modal e o componente S vira
     # constante — ver a nota de calibragem em engine/semantic.py. O laço abaixo segue
     # emitindo os mesmos eventos por feature (o cache responde na hora).
-    yield emit({"type": "step", "message": f"Avaliação semântica comparativa: enviando as {total} histórias ao Ollama numa única chamada…"})
-    primed = await evaluate_semantics_batch(system_data["backlog"])
+    yield emit({"type": "step", "message": f"Análise comparativa em lote: as {total} histórias vão ao Ollama em uma chamada única — os resultados aparecem todos de uma vez."})
+
+    # Sem isto a UI fica minutos sem sinal e parece travada: os eventos por feature só
+    # saem DEPOIS da resposta completa. O heartbeat mostra tempo decorrido contra o
+    # estimado — honesto, sem inventar progresso por história que não existe.
+    batch_task = asyncio.create_task(evaluate_semantics_batch(system_data["backlog"]))
+    started_at = time.monotonic()
+    while True:
+        done, _ = await asyncio.wait({batch_task}, timeout=BATCH_HEARTBEAT_SECONDS)
+        if done:
+            break
+        yield emit({"type": "batch_progress", "elapsed": int(time.monotonic() - started_at),
+                    "eta_seconds": eta, "total": total})
+    try:
+        primed = batch_task.result()
+    except Exception as exc:
+        logger.error(f"Lote semântico falhou: {exc}")
+        primed = 0
+    yield emit({"type": "batch_done", "elapsed": int(time.monotonic() - started_at)})
+
     if primed:
         yield emit({"type": "info", "message": f"Lote avaliado: {primed}/{total} histórias pontuadas umas contra as outras."})
     if primed < total:
@@ -255,15 +282,20 @@ async def _prioritization_pipeline(backlog_items: list, persist_result):
 
 
 @app.post("/upload-and-prioritize", tags=["Priorização"])
-async def upload_file(file: UploadFile = File(...)):
+async def upload_file(file: UploadFile = File(...), name: Optional[str] = Form(None)):
+    """`name` é opcional: quando ausente ou vazio, o nome segue sendo derivado do arquivo.
+    Serve para o usuário desambiguar priorizações homônimas antes de executar."""
     logger.info(f"Upload: '{file.filename}'")
     backlog_items = excel_to_canonical_json(file.file)
+    custom_name = (name or "").strip()
 
     def persist_as_new_draft(result):
         # Persiste automaticamente como rascunho — a priorização não se perde em reload nem fica presa a uma sprint
         prio_db = SessionLocal()
         try:
-            default_name = os.path.splitext(file.filename or "")[0].strip() or "Nova Priorização"
+            default_name = (custom_name
+                            or os.path.splitext(file.filename or "")[0].strip()
+                            or "Nova Priorização")
             prio = Prioritization(name=default_name, filename=file.filename,
                                   result_json=json.dumps(result, ensure_ascii=False), status="draft")
             prio_db.add(prio); prio_db.commit(); prio_db.refresh(prio)

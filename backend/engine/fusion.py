@@ -1,3 +1,6 @@
+from .quantitative import _f
+
+
 def normalize(value, min_val, max_val):
     if max_val == min_val: return 0.5
     return (value - min_val) / (max_val - min_val)
@@ -31,7 +34,9 @@ def fuse_scores(data: dict) -> dict:
         risk_val = item.get("risk_adjustment_score", 5)
         item["semantic_score_normalized"] = round((sem_val + inn_val + risk_val) / 3, 2)
 
-        strat_align = item.get("strategic_alignment", 5)
+        # `.get(chave, 5)` NÃO protege aqui: a chave existe com None quando o PO deixou
+        # em branco e a IA não imputou. _f() cobre None, string e ausência (regra crítica nº 2).
+        strat_align = _f(item.get("strategic_alignment"), 5.0)
         
         final_score = (w_quant * item["quantitative_score_normalized"]) + \
                       (w_sem * item["semantic_score_normalized"]) + \

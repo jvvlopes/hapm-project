@@ -73,6 +73,7 @@ async def generate_json(
     timeout:    float  = 120.0,
     max_tokens: int    = 1024,
     retries:    int    = 3,
+    num_ctx:    int | None = None,
 ) -> str:
     """
     Envia um prompt ao Ollama e retorna a resposta como string.
@@ -84,6 +85,10 @@ async def generate_json(
         timeout:     Timeout em segundos (Llama3 local pode ser lento na 1ª call).
         max_tokens:  Máximo de tokens gerados.
         retries:     Tentativas com backoff exponencial em caso de falha.
+        num_ctx:     Janela de contexto. O llama3 SUPORTA 8192, mas o Modelfile não
+                     define `num_ctx` e o Ollama cai no default dele (2048/4096) —
+                     prompt longo + geração longa estouram a janela e o JSON volta
+                     truncado. Chamadas em lote precisam passar isto explicitamente.
 
     Returns:
         String JSON da resposta do modelo.
@@ -92,12 +97,20 @@ async def generate_json(
         ConnectionError: Se o Ollama não estiver disponível após todas as tentativas.
     """
     last_error = None
+    options = {
+        "temperature": temperature,
+        "top_p":       0.9,
+        "num_predict": max_tokens,
+    }
+    if num_ctx:
+        options["num_ctx"] = num_ctx
 
     for attempt in range(retries):
         try:
             _logger.info(
                 f"Ollama call — tentativa {attempt + 1}/{retries} | "
                 f"model={OLLAMA_MODEL} | temp={temperature} | max_tokens={max_tokens}"
+                + (f" | num_ctx={num_ctx}" if num_ctx else "")
             )
             async with httpx.AsyncClient(timeout=timeout) as client:
                 response = await client.post(
@@ -107,11 +120,7 @@ async def generate_json(
                         "prompt": prompt,
                         "stream": False,
                         "format": "json",          # <── força saída JSON válida
-                        "options": {
-                            "temperature": temperature,
-                            "top_p":       0.9,
-                            "num_predict": max_tokens,
-                        },
+                        "options": options,
                     },
                 )
                 response.raise_for_status()

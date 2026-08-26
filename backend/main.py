@@ -13,7 +13,7 @@ from database.models import init_db, SessionLocal, Sprint, Feature, Prioritizati
 from utils.data_parser import excel_to_canonical_json
 from utils.ollama_client import health_check as ollama_health_check
 from engine.quantitative import process_quantitative
-from engine.semantic import evaluate_semantics
+from engine.semantic import evaluate_semantics, evaluate_semantics_batch
 from engine.fusion import fuse_scores
 from engine.retrospective import analyze_sprint_retro
 from engine.estimation import suggest_hours
@@ -217,6 +217,18 @@ async def _prioritization_pipeline(backlog_items: list, persist_result):
     system_data = {"weight_configuration": load_weights(), "backlog": backlog_items}
     total = len(backlog_items)
     yield emit({"type": "start", "total": total})
+
+    # Avaliação semântica COMPARATIVA: o backlog inteiro vai numa chamada só e popula o
+    # cache do motor. Item a item o llama3 satura na resposta modal e o componente S vira
+    # constante — ver a nota de calibragem em engine/semantic.py. O laço abaixo segue
+    # emitindo os mesmos eventos por feature (o cache responde na hora).
+    yield emit({"type": "step", "message": f"Avaliação semântica comparativa: enviando as {total} histórias ao Ollama numa única chamada…"})
+    primed = await evaluate_semantics_batch(system_data["backlog"])
+    if primed:
+        yield emit({"type": "info", "message": f"Lote avaliado: {primed}/{total} histórias pontuadas umas contra as outras."})
+    if primed < total:
+        yield emit({"type": "info", "message": f"{total - primed} história(s) sem resultado no lote — serão analisadas individualmente."})
+
     for i, item in enumerate(system_data["backlog"]):
         title = item.get("title", f"Feature {i+1}")
         yield emit({"type": "analyzing", "current": i+1, "total": total, "feature": title})

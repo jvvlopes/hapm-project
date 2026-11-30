@@ -1,0 +1,7 @@
+# Shell scripts run on macOS/Linux: CRLF breaks them ("bad interpreter").
+*.sh text eol=lf
+
+# Binary data shipped with the demo
+*.db binary
+*.xlsx binary
+*.png binary

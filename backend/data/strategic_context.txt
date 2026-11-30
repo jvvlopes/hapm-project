@@ -1,17 +1,28 @@
-# OBJETIVOS ESTRATÉGICOS (PESOS DE ANÁLISE)
+# CONTEXTO ESTRATÉGICO — SISTEMA PAR / MEC
+# CENÁRIO 1: DIAGNÓSTICO E MONITORAMENTO
 
-1. SEGURANÇA & ESTABILIDADE [PESO: CRÍTICO]
-- Foco: Redução de débito técnico e mitigação de vazamento de dados.
-- Alvos: Proteção de dados, refatoração de segurança, conformidade.
+## OBJETIVO ESTRATÉGICO [PESO: CRÍTICO]
+Fortalecer a capacidade diagnóstica e o monitoramento das ações educacionais pactuadas no PAR, reduzindo o tempo de identificação de desvios e aumentando a precisão das intervenções pedagógicas.
 
-2. EXPANSÃO & ONBOARDING [PESO: ALTO]
-- Foco: Aquisição de novos usuários e redução de fricção.
-- Alvos: Logins sociais (SSO), fluxos de cadastro simplificados, tutoriais.
+## META PRINCIPAL
+Reduzir em 40% o tempo de preenchimento do diagnóstico municipal e aumentar em 60% a taxa de municípios com monitoramento em dia até dezembro de 2025.
 
-3. INOVAÇÃO EM IA [PESO: MÉDIO/ALTO]
-- Foco: Automação de tarefas repetitivas e produtividade.
-- Alvos: Features baseadas em LLM, chatbots, automação de processos.
+## OBJETIVOS ESPECÍFICOS (com prioridade)
+1. OE-01 [ALTA] Digitalização completa do diagnóstico PAR (prazo Dez/2025).
+2. OE-02 [ALTA] Monitoramento em tempo real das metas (prazo Set/2025).
+3. OE-03 [MÉDIA] Integração com bases de dados nacionais, como o Censo Escolar (prazo Nov/2025).
+4. OE-04 [BAIXA] Rastreabilidade e auditoria das alterações (prazo Out/2025).
 
-# CRITÉRIOS DE DESEMPATE
-- Maior pontuação em SEGURANÇA prevalece sobre EXPANSÃO.
-- IA deve ser avaliada pelo potencial de economia de tempo do usuário.
+## RESTRIÇÕES OBRIGATÓRIAS [PESO: CRÍTICO]
+- Integração obrigatória com SIMEC e FNDE.
+- Conformidade com a LGPD.
+- Acessibilidade para municípios com baixa conectividade: funcionalidades que atendam municípios sem internet estável são mandatórias, não opcionais.
+
+## RISCOS MAPEADOS (usar para calibrar risco técnico)
+- Instabilidade de integração com sistemas legados (impacto Alto, probabilidade Alta).
+- Falta de infraestrutura de TI nos municípios (impacto Alto, probabilidade Alta) — mitigação prevista: modo offline.
+- Baixa adesão dos municípios (impacto Alto, probabilidade Média).
+
+## CRITÉRIOS DE DESEMPATE
+- Funcionalidades que atendem restrições obrigatórias ou mitigam riscos de probabilidade Alta prevalecem sobre ganhos incrementais de conveniência.
+- Funcionalidades que reduzem o tempo de preenchimento do diagnóstico têm prioridade elevada (ligadas diretamente à meta principal).

@@ -1,0 +1,28 @@
+# CONTEXTO ESTRATÉGICO — SISTEMA PAR / MEC
+# CENÁRIO 3: FORMAÇÃO E CAPACITAÇÃO DE GESTORES
+
+## OBJETIVO ESTRATÉGICO [PESO: CRÍTICO]
+Ampliar a capacidade técnica dos gestores municipais e estaduais no uso do PAR, reduzindo erros operacionais e aumentando a qualidade das ações pactuadas.
+
+## META PRINCIPAL
+Capacitar 80% dos gestores municipais no uso do sistema PAR e reduzir em 35% os erros de preenchimento até dezembro de 2025.
+
+## OBJETIVOS ESPECÍFICOS (com prioridade)
+1. OE-01 [ALTA] Capacitação universal dos gestores PAR (prazo Dez/2025).
+2. OE-02 [ALTA] Suporte contextual dentro do próprio sistema (prazo Set/2025).
+3. OE-03 [MÉDIA] Engajamento e motivação dos usuários (prazo Nov/2025).
+4. OE-04 [MÉDIA] Integração com o ecossistema de formação do MEC — Plataforma Freire e AVAMEC (prazo Out/2025).
+
+## RESTRIÇÕES OBRIGATÓRIAS [PESO: CRÍTICO]
+- Integração com Plataforma Freire e AVAMEC.
+- Conteúdo acessível para diferentes níveis de letramento digital.
+- Disponibilidade em dispositivos móveis.
+
+## RISCOS MAPEADOS (usar para calibrar risco técnico)
+- Baixa adesão dos municípios ao sistema (impacto Alto, probabilidade Média) — funcionalidades de suporte contextual e capacitação no fluxo de trabalho mitigam este risco.
+- Instabilidade de integração com sistemas legados (impacto Alto, probabilidade Alta).
+- Falta de infraestrutura de TI nos municípios (impacto Alto, probabilidade Alta).
+
+## CRITÉRIOS DE DESEMPATE
+- Funcionalidades que reduzem erros de preenchimento no momento do uso (aprendizagem no fluxo de trabalho) prevalecem sobre formação desacoplada do sistema.
+- Restrições obrigatórias (integração Freire/AVAMEC, mobile, acessibilidade) prevalecem sobre recursos de engajamento opcional, como gamificação.

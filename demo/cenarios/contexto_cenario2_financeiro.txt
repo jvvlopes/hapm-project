@@ -1,0 +1,28 @@
+# CONTEXTO ESTRATÉGICO — SISTEMA PAR / MEC
+# CENÁRIO 2: GESTÃO FINANCEIRA E PRESTAÇÃO DE CONTAS
+
+## OBJETIVO ESTRATÉGICO [PESO: CRÍTICO]
+Garantir transparência, rastreabilidade e conformidade no uso dos recursos federais destinados ao PAR, reduzindo irregularidades e o tempo de análise de prestações de contas.
+
+## META PRINCIPAL
+Reduzir em 50% o tempo médio de análise de prestação de contas e zerar pendências de municípios inadimplentes até junho de 2026.
+
+## OBJETIVOS ESPECÍFICOS (com prioridade)
+1. OE-01 [ALTA] Transparência financeira total (prazo Jun/2026).
+2. OE-02 [ALTA] Prestação de contas digital sem papel (prazo Mar/2026).
+3. OE-03 [ALTA] Redução de glosas e irregularidades (prazo Dez/2025) — funcionalidades de validação automática de documentos fiscais são centrais para a meta principal.
+4. OE-04 [MÉDIA] Compliance com controle externo — CGU e Tribunais de Contas (prazo Abr/2026).
+
+## RESTRIÇÕES OBRIGATÓRIAS [PESO: CRÍTICO]
+- Conformidade com a Lei de Responsabilidade Fiscal.
+- Integração com SIAFI/SICON.
+- Publicação obrigatória de dados no Portal da Transparência: trata-se de exigência normativa, não de funcionalidade opcional.
+
+## RISCOS MAPEADOS (usar para calibrar risco técnico)
+- Instabilidade de integração com sistemas legados (impacto Alto, probabilidade Alta).
+- Falta de infraestrutura de TI nos municípios (impacto Alto, probabilidade Alta).
+- Mudança de legislação durante o desenvolvimento (impacto Médio, probabilidade Baixa).
+
+## CRITÉRIOS DE DESEMPATE
+- Funcionalidades ligadas à redução do tempo de análise de prestação de contas e à redução de glosas prevalecem, pois respondem diretamente à meta principal.
+- Exigências legais e de compliance (transparência, LRF) prevalecem sobre funcionalidades de conveniência.

@@ -1,22 +1,24 @@
 # HAPM Backend — Dependencies
-# Atualizado: Ollama Edition (sem google-genai, sem dependência de cloud)
+# Ollama Edition (sem google-genai, sem dependência de cloud)
+# Versões fixadas a partir do ambiente usado na coleta do TCC (Python 3.12).
+# pandas 3, numpy 2.4 (transitiva) e scipy 1.17 exigem Python 3.11 ou superior.
 
 # ── Web Framework ──────────────────────────────────────────────────────────────
-fastapi
-uvicorn[standard]
-python-multipart
+fastapi==0.133.0
+uvicorn[standard]==0.41.0
+python-multipart==0.0.22
 
 # ── Banco de Dados ─────────────────────────────────────────────────────────────
-sqlalchemy
-pydantic
+sqlalchemy==2.0.49
+pydantic==2.12.5
 
 # ── Processamento de Dados ─────────────────────────────────────────────────────
-pandas
-openpyxl
-scipy
+pandas==3.0.1
+openpyxl==3.1.5
+scipy==1.17.1
 
 # ── HTTP Client (Ollama local) ─────────────────────────────────────────────────
-httpx           # substitui google-genai — cliente async para a API do Ollama
+httpx==0.28.1           # cliente async para a API do Ollama
 
 # ── Utilitários ────────────────────────────────────────────────────────────────
-python-dotenv
+python-dotenv==1.2.1

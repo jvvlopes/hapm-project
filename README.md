@@ -242,6 +242,8 @@ A validação usou três cenários do **Plano de Ações Articuladas (PAR)**, do
 - Na **segunda rodada**, com avaliação comparativa em lote e execução em CPU, os três motores passaram a discriminar e a fusão alterou a ordem quantitativa, com casos em que a leitura semântica e o alinhamento reverteram a penalização por esforço.
 - A hipótese foi **sustentada em parte**: o alinhamento estratégico divergiu do plano em dois casos, e a evidência é qualitativa, com dados sintéticos e três ciclos simulados.
 
+A versão v1.1 corrige o cache semântico e a geração da diretriz de calibragem, problemas identificados após a coleta; os resultados do TCC foram obtidos antes dessas correções.
+
 Trabalhos futuros: refinar o alinhamento estratégico, sinalizar na interface as falhas do modelo local, usar a dispersão dos motores como critério de aceite e validar com equipes reais.
 
 ---

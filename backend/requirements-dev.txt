@@ -1,0 +1,6 @@
+# HAPM — test dependencies (functional suite in tests/)
+-r requirements.txt
+
+pytest==9.2.0
+httpx==0.28.1          # synchronous client; SSE consumed as a stream (no pytest-asyncio needed)
+playwright==1.65.2     # demo rehearsal; then run: python -m playwright install chromium

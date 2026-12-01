@@ -15,7 +15,8 @@ from database.models import init_db, SessionLocal, Sprint, Feature, Prioritizati
 from utils.data_parser import excel_to_canonical_json
 from utils.ollama_client import health_check as ollama_health_check, gpu_in_use
 from engine.quantitative import process_quantitative
-from engine.semantic import evaluate_semantics, evaluate_semantics_batch, estimate_batch_seconds
+from engine.semantic import (evaluate_semantics, evaluate_semantics_batch, estimate_batch_seconds,
+                             prepare_run, invalidate_items)
 from engine.fusion import fuse_scores
 from engine.retrospective import analyze_sprint_retro
 from engine.estimation import suggest_hours
@@ -236,7 +237,10 @@ async def _prioritization_pipeline(backlog_items: list, persist_result):
     # Sem isto a UI fica minutos sem sinal e parece travada: os eventos por feature só
     # saem DEPOIS da resposta completa. O heartbeat mostra tempo decorrido contra o
     # estimado — honesto, sem inventar progresso por história que não existe.
-    batch_task = asyncio.create_task(evaluate_semantics_batch(system_data["backlog"]))
+    # Contexto injetado (estratégico + diretrizes) lido UMA vez: o lote e o item a item
+    # usam o mesmo, e ele faz parte da chave do cache semântico.
+    semantic_run = prepare_run(system_data["backlog"])
+    batch_task = asyncio.create_task(evaluate_semantics_batch(system_data["backlog"], semantic_run))
     started_at = time.monotonic()
     while True:
         done, _ = await asyncio.wait({batch_task}, timeout=BATCH_HEARTBEAT_SECONDS)
@@ -259,7 +263,7 @@ async def _prioritization_pipeline(backlog_items: list, persist_result):
     for i, item in enumerate(system_data["backlog"]):
         title = item.get("title", f"Feature {i+1}")
         yield emit({"type": "analyzing", "current": i+1, "total": total, "feature": title})
-        ai_data = await evaluate_semantics(item)
+        ai_data = await evaluate_semantics(item, semantic_run)
         item["innovation_score"]      = ai_data.get("innovation_score",      5)
         item["risk_adjustment_score"] = ai_data.get("risk_adjustment_score", 5)
         item["semantic_value_score"]  = ai_data.get("semantic_value_score",  5)
@@ -610,11 +614,9 @@ async def reprioritize(prio_id: int, db: Session = Depends(get_db)):
     if not items:
         raise HTTPException(400, "Priorização sem itens para repriorizar.")
 
-    # Invalida o cache semântico destes itens: a reanálise deve usar o contexto/diretrizes atuais
-    from engine import semantic as semantic_engine
-    for item in items:
-        key = f"{(item.get('title') or '').strip()}::{(item.get('description') or '').strip()}"
-        semantic_engine._RESPONSE_CACHE.pop(key, None)
+    # "Repriorizar com IA" sempre reanalisa: descarta as análises destes itens em cache,
+    # mesmo que o contexto injetado não tenha mudado desde a última rodada
+    invalidate_items(items)
 
     def persist_in_place(result):
         result["unified_analysis"] = True   # pipeline rodou sobre o conjunto todo — scores comparáveis

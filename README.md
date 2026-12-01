@@ -104,8 +104,8 @@ hapm-project/
 │   └── requirements.txt
 ├── frontend/                # React + Vite
 ├── demo/                    # base de demonstração e planilhas dos cenários
-├── docs/                    # diagramas, especificações e guia de execução
-└── scripts/                 # instalação e execução em um comando (macOS)
+├── docs/                    # diagramas, especificações e guias de execução
+└── scripts/                 # instalação e execução em um clique (Windows) ou um comando (macOS)
 ```
 
 ---
@@ -127,7 +127,28 @@ Em computadores sem GPU compatível, o llama3 roda na CPU: funciona, mas cada pr
 
 ## Instalação
 
-### macOS (recomendado: scripts)
+### Windows (recomendado: clique duplo)
+
+1. Instale os pré-requisitos, todos com instalador gráfico:
+   - **Python 3.12**: [python.org/downloads/windows](https://www.python.org/downloads/windows/). Na primeira tela do instalador, marque **Add python.exe to PATH**.
+   - **Node.js LTS**: [nodejs.org](https://nodejs.org)
+   - **Ollama**: [ollama.com/download/windows](https://ollama.com/download/windows)
+2. Baixe o projeto: botão verde **Code → Download ZIP** nesta página, e extraia em `C:\HAPM` (evite pastas sincronizadas pelo OneDrive).
+3. Na pasta `scripts`, dê clique duplo, nesta ordem:
+
+   | Arquivo | O que faz | Quando |
+   | :--- | :--- | :--- |
+   | `1_INSTALAR.bat` | Confere o computador, instala as dependências do backend e do frontend e baixa o llama3 | Uma vez |
+   | `2_CARREGAR_DEMO.bat` | Carrega a base de demonstração (faz backup da base atual) | Quando quiser os dados do TCC |
+   | `3_INICIAR_HAPM.bat` | Reinicia o Ollama em modo CPU, sobe o backend e o frontend e abre o navegador em http://localhost:5173 | Sempre que for usar |
+
+   Para encerrar, volte à janela preta do `3_INICIAR_HAPM.bat` e pressione **Enter**. Se a janela for fechada no X, a próxima execução encerra o que tiver ficado aberto.
+
+O Ollama roda na **CPU** por padrão, que é a configuração usada no TCC (placas NVIDIA com pouca memória falham em silêncio com o llama3). Para usar a GPU, rode `powershell -ExecutionPolicy Bypass -File scripts\start_windows.ps1 -UseGpu`.
+
+O passo a passo detalhado, com o que esperar em cada tela e os problemas comuns, está em [docs/EXECUTAR_NO_WINDOWS.md](docs/EXECUTAR_NO_WINDOWS.md).
+
+### macOS (scripts)
 
 1. Instale os pré-requisitos, todos com instalador gráfico:
    - **Python 3.12**: [python.org/downloads/macos](https://www.python.org/downloads/macos/)
@@ -146,7 +167,7 @@ Em computadores sem GPU compatível, o llama3 roda na CPU: funciona, mas cada pr
 
 O passo a passo detalhado, com prints do que esperar e plano B, está em [docs/EXECUTAR_NO_MAC.md](docs/EXECUTAR_NO_MAC.md).
 
-### Windows e Linux (manual)
+### Linux (manual)
 
 ```bash
 # 1. Modelo de linguagem
@@ -154,8 +175,8 @@ ollama pull llama3
 
 # 2. Backend (terminal 1)
 cd backend
-python -m venv .venv
-.venv\Scripts\activate            # Linux: source .venv/bin/activate
+python3 -m venv .venv
+source .venv/bin/activate
 pip install -r requirements.txt
 python -m uvicorn main:app --port 8000
 
@@ -167,7 +188,7 @@ npm run dev                       # http://localhost:5173
 
 > O backend precisa ser iniciado **de dentro da pasta `backend/`**, porque o banco SQLite é criado no diretório atual.
 >
-> GPUs NVIDIA com pouca memória (4 GB ou menos) podem falhar em silêncio ao carregar o llama3. Nesse caso, feche o Ollama e inicie-o forçando CPU: `set CUDA_VISIBLE_DEVICES=-1` (PowerShell: `$env:CUDA_VISIBLE_DEVICES="-1"`) e depois `ollama serve` (no Linux: `CUDA_VISIBLE_DEVICES=-1 ollama serve`). O valor precisa ser `-1`: uma variável vazia não desliga a GPU.
+> GPUs NVIDIA com pouca memória (4 GB ou menos) podem falhar em silêncio ao carregar o llama3. Nesse caso, feche o Ollama e inicie-o forçando CPU: `CUDA_VISIBLE_DEVICES=-1 ollama serve`. O valor precisa ser `-1`: uma variável vazia não desliga a GPU. (No Windows, o `3_INICIAR_HAPM.bat` já faz isso.)
 
 ---
 
@@ -181,13 +202,13 @@ A pasta `demo/` traz o material usado na validação do TCC:
 | `demo/cenarios/*.xlsx` | Planilhas de *backlog* dos três cenários do PAR (dados sintéticos) |
 | `demo/cenarios/contexto_*.txt` | Plano estratégico de cada cenário |
 
-Para carregar a base de demonstração (com o HAPM parado):
+Para carregar a base de demonstração:
 
-```bash
-bash scripts/load_demo_mac.sh
-```
+- **Windows:** clique duplo em `scripts\2_CARREGAR_DEMO.bat` (ele encerra um backend que esteja aberto antes de trocar a base).
+- **macOS**, com o HAPM parado: `bash scripts/load_demo_mac.sh`.
+- **Linux**, com o HAPM parado: copie `demo/hapm_demo.db` para `backend/hapm_agile.db` e o conteúdo de `demo/data/` para `backend/data/`.
 
-O script faz backup da base atual antes de substituí-la e copia também `demo/data/` (pesos e contexto estratégico) para `backend/data/`. No Windows, faça as duas cópias manualmente, com o HAPM parado: `demo/hapm_demo.db` → `backend/hapm_agile.db` e o conteúdo de `demo/data/` → `backend/data/`.
+Os scripts fazem backup da base atual antes de substituí-la e copiam também `demo/data/` (pesos e contexto estratégico) para `backend/data/`.
 
 ---
 
@@ -252,6 +273,7 @@ Trabalhos futuros: refinar o alinhamento estratégico, sinalizar na interface as
 
 | Documento | Conteúdo |
 | :--- | :--- |
+| [Guia de execução no Windows](docs/EXECUTAR_NO_WINDOWS.md) | Instalação e execução com clique duplo, passo a passo |
 | [Guia de execução no macOS](docs/EXECUTAR_NO_MAC.md) | Instalação passo a passo em outro computador |
 | [Template de backlog](docs/especificacoes/especificacao_template_backlog.png) | Campos da planilha de entrada |
 | [Fusão do score](docs/especificacoes/especificacao_fusao_score.png) | Normalização e fusão ponderada |

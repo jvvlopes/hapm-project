@@ -1,6 +1,11 @@
 # Shell scripts run on macOS/Linux: CRLF breaks them ("bad interpreter").
 *.sh text eol=lf
 
+# Windows scripts: cmd.exe and Windows PowerShell 5.1 expect CRLF
+# (the .ps1 files are also saved as UTF-8 with BOM, which PowerShell 5.1 needs for accents).
+*.ps1 text eol=crlf
+*.bat text eol=crlf
+
 # Binary data shipped with the demo
 *.db binary
 *.xlsx binary

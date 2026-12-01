@@ -53,7 +53,11 @@ def load_weights() -> dict:
     return dict(DEFAULT_WEIGHTS)
 
 app = FastAPI(title="HAPM API — Continuous Learning", version="3.1.0")
-app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+# Só o frontend local (Vite) pode chamar a API pelo navegador. Com "*", qualquer site
+# aberto na mesma máquina conseguiria ler os dados e chamar endpoints destrutivos
+# (ex.: DELETE /db/reset) enquanto o HAPM estivesse rodando.
+FRONTEND_ORIGINS = ["http://localhost:5173", "http://127.0.0.1:5173"]
+app.add_middleware(CORSMiddleware, allow_origins=FRONTEND_ORIGINS, allow_methods=["*"], allow_headers=["*"])
 
 # ─── Pydantic Models ──────────────────────────────────────────────────────────
 

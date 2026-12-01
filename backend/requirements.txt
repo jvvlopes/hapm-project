@@ -6,7 +6,7 @@
 # ── Web Framework ──────────────────────────────────────────────────────────────
 fastapi==0.133.0
 uvicorn[standard]==0.41.0
-python-multipart==0.0.22
+python-multipart==0.0.32   # 0.0.22 tinha CVEs de DoS no parser multipart (pip-audit)
 
 # ── Banco de Dados ─────────────────────────────────────────────────────────────
 sqlalchemy==2.0.49
@@ -20,5 +20,5 @@ scipy==1.17.1
 # ── HTTP Client (Ollama local) ─────────────────────────────────────────────────
 httpx==0.28.1           # cliente async para a API do Ollama
 
-# ── Utilitários ────────────────────────────────────────────────────────────────
-python-dotenv==1.2.1
+# Sem python-dotenv: nenhum código chama load_dotenv(); as variáveis OLLAMA_* vêm do
+# ambiente do processo (ver README).

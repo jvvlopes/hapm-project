@@ -51,7 +51,7 @@ $env:CUDA_VISIBLE_DEVICES="-1"; ollama serve
 | Variável | Padrão | Uso |
 | :--- | :--- | :--- |
 | `HAPM_TEST_PORT` | `8010` | Porta do backend de teste (o Bloco 4 usa a 8000, fixa no frontend) |
-| `HAPM_PLANO_B_DIR` | `C:\Users\JV\Desktop\HAPM_plano_B` | Onde o Bloco 4 grava o vídeo e os prints (fora do repositório) |
+| `HAPM_PLANO_B_DIR` | `Path.home() / "Desktop" / "HAPM_plano_B"` | Onde o Bloco 4 grava o vídeo e os prints (fora do repositório) |
 | `HAPM_METRICS_FILE` | `<temp>/hapm_test_metrics.json` | Tempos medidos, também impressos no resumo do pytest |
 | `OLLAMA_BASE_URL`, `OLLAMA_MODEL` | `http://localhost:11434`, `llama3` | Ollama usado pelos testes e pelo backend |
 

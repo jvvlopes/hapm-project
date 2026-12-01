@@ -2,7 +2,7 @@
 
 The frontend calls the API at a fixed http://localhost:8000 (frontend/src/App.jsx), so the
 backend copy of the demo database is served on port 8000 for this block. Video and
-screenshots go to HAPM_PLANO_B_DIR (default C:\\Users\\JV\\Desktop\\HAPM_plano_B), outside the
+screenshots go to HAPM_PLANO_B_DIR (default ~/Desktop/HAPM_plano_B), outside the
 repository: they are the fallback material for the defense.
 """
 import os
@@ -20,7 +20,7 @@ from conftest import DEMO_DATA, DEMO_DB, FRONTEND, _port_in_use
 NPM = "npm.cmd" if os.name == "nt" else "npm"
 FRONT_PORT = 5173
 API_PORT = 8000            # fixed in frontend/src/App.jsx
-PLANO_B = Path(os.environ.get("HAPM_PLANO_B_DIR", r"C:\Users\JV\Desktop\HAPM_plano_B"))
+PLANO_B = Path(os.environ.get("HAPM_PLANO_B_DIR") or Path.home() / "Desktop" / "HAPM_plano_B")
 VIEWPORT = {"width": 1440, "height": 900}
 
 

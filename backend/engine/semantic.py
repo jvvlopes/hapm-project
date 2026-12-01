@@ -26,6 +26,9 @@ O modo item a item continua existindo como FALLBACK — usado quando o lote falh
 no parsing ou volta incompleto.
 ──────────────────────────────────────────────────────────────────────────────
 """
+import hashlib
+from dataclasses import dataclass
+
 from .context_injector import get_strategic_context
 from utils.logger import get_logger
 from utils.ollama_client import generate_json, safe_parse_json
@@ -33,9 +36,40 @@ from utils.ollama_client import generate_json, safe_parse_json
 logger = get_logger("SemanticEngine")
 
 # Cache em memória para evitar rechamadas na mesma sessão.
-# A repriorização invalida as chaves destes itens antes de reexecutar o pipeline
-# (senão a reanálise usaria o contexto estratégico antigo) — ver main.py.
+# A chave inclui a impressão digital de TUDO o que entra no prompt além da própria
+# história (`SemanticRun.fingerprint`): contexto estratégico + diretrizes de calibragem
+# e a composição do backlog avaliado junto (a nota é comparativa). Chave só por
+# título+descrição fazia uma nova priorização, depois da retrospectiva, reaproveitar
+# as notas antigas — a diretriz recém-gerada nunca chegava ao modelo.
+# A repriorização ainda chama `invalidate_items()` para forçar uma reanálise nova.
 _RESPONSE_CACHE: dict[str, dict] = {}
+
+
+@dataclass(frozen=True)
+class SemanticRun:
+    """O que entra no prompt além de cada história, lido UMA vez por lote."""
+    context: str
+    fingerprint: str
+
+
+def prepare_run(items: list[dict]) -> SemanticRun:
+    """Lê o contexto injetado (estratégico + diretrizes) uma vez e calcula a impressão
+    digital do lote. Usar o mesmo `SemanticRun` no lote e no item a item garante que
+    uma sprint fechada no meio do processamento não misture dois contextos."""
+    context = get_strategic_context()
+    digest = hashlib.sha256(context.encode("utf-8"))
+    for identity in sorted(_item_identity(it) for it in items):
+        digest.update(b"\x00" + identity.encode("utf-8"))
+    return SemanticRun(context=context, fingerprint=digest.hexdigest()[:16])
+
+
+def invalidate_items(items: list[dict]) -> int:
+    """Remove do cache as análises destas histórias em qualquer contexto (repriorização)."""
+    prefixes = {_item_prefix(it) for it in items}
+    stale = [k for k in _RESPONSE_CACHE if k.split("|", 1)[-1].startswith(tuple(prefixes))]
+    for k in stale:
+        del _RESPONSE_CACHE[k]
+    return len(stale)
 
 # ─── Parâmetros de calibragem ────────────────────────────────────────────────
 # Acima de 0.3 o modelo deixa de colapsar na resposta modal; acima de ~0.6 começa
@@ -147,7 +181,7 @@ been analysed."""
 
 # ─── Interface pública ─────────────────────────────────────────────────────────
 
-async def evaluate_semantics_batch(items: list[dict]) -> int:
+async def evaluate_semantics_batch(items: list[dict], run: SemanticRun | None = None) -> int:
     """Avalia o backlog inteiro comparativamente, populando `_RESPONSE_CACHE`.
 
     Pontuar as histórias umas contra as outras é o que quebra a saturação: sem as
@@ -155,17 +189,21 @@ async def evaluate_semantics_batch(items: list[dict]) -> int:
     exceção — o que não for resolvido aqui cai no modo item a item de
     `evaluate_semantics()`, que continua sendo a única porta de saída do motor.
 
+    Args:
+        run: contexto injetado já lido para este lote (`prepare_run`). O pipeline passa
+             o mesmo `run` para `evaluate_semantics()`; sem ele, é lido aqui.
+
     Returns:
         Quantas histórias de `items` já estão resolvidas (cache prévio + lote). O que
         faltar será coberto pelo modo item a item.
     """
-    cached = [it for it in items if _cache_key(it) in _RESPONSE_CACHE]
-    pending = [it for it in items if _cache_key(it) not in _RESPONSE_CACHE]
+    run = run or prepare_run(items)
+    cached = [it for it in items if _cache_key(it, run) in _RESPONSE_CACHE]
+    pending = [it for it in items if _cache_key(it, run) not in _RESPONSE_CACHE]
     if not pending:
-        logger.info("[Lote] Todas as histórias já estavam em cache.")
+        logger.info("[Lote] Todas as histórias já estavam em cache (mesmo contexto injetado).")
         return len(cached)
 
-    context = get_strategic_context()
     resolved = 0
 
     # Fatia lotes grandes: acima de ~12 histórias o prompt + a resposta estouram o
@@ -173,13 +211,13 @@ async def evaluate_semantics_batch(items: list[dict]) -> int:
     # valendo dentro de cada fatia.
     for start in range(0, len(pending), BATCH_MAX_ITEMS):
         chunk = pending[start:start + BATCH_MAX_ITEMS]
-        resolved += await _evaluate_chunk(chunk, context)
+        resolved += await _evaluate_chunk(chunk, run)
 
     logger.info(f"[Lote] {resolved}/{len(pending)} história(s) avaliadas comparativamente.")
     return len(cached) + resolved
 
 
-async def evaluate_semantics(item: dict) -> dict:
+async def evaluate_semantics(item: dict, run: SemanticRun | None = None) -> dict:
     """
     Avalia semanticamente uma feature do backlog usando o Ollama local.
 
@@ -188,6 +226,8 @@ async def evaluate_semantics(item: dict) -> dict:
 
     Args:
         item: Feature com campos 'title', 'description' e métricas (podem ser None).
+        run:  o mesmo `SemanticRun` do lote, para achar o que ele deixou em cache e
+              usar o mesmo contexto. Sem ele, o contexto é lido para esta história.
 
     Returns:
         dict com:
@@ -199,13 +239,14 @@ async def evaluate_semantics(item: dict) -> dict:
     """
     feature_title = (item.get("title") or "").strip()
     feature_desc  = (item.get("description") or "").strip()
-    cache_key     = f"{feature_title}::{feature_desc}"
+    run           = run or prepare_run([item])
+    cache_key     = _cache_key(item, run)
 
     if cache_key in _RESPONSE_CACHE:
         logger.info(f"[Cache HIT] Reutilizando análise para: '{feature_title}'")
         return _RESPONSE_CACHE[cache_key]
 
-    strategic_context  = get_strategic_context()
+    strategic_context  = run.context
     metrics_to_infer   = _find_missing_metrics(item)
 
     prompt = _build_prompt(feature_title, feature_desc, strategic_context, metrics_to_infer)
@@ -243,8 +284,9 @@ async def evaluate_semantics(item: dict) -> dict:
 
 # ─── Avaliação em lote ─────────────────────────────────────────────────────────
 
-async def _evaluate_chunk(chunk: list[dict], context: str) -> int:
+async def _evaluate_chunk(chunk: list[dict], run: SemanticRun) -> int:
     """Uma chamada ao Ollama para um grupo de histórias. Devolve quantas resolveu."""
+    context = run.context
     entries = []
     for idx, it in enumerate(chunk, start=1):
         entries.append({
@@ -293,7 +335,7 @@ async def _evaluate_chunk(chunk: list[dict], context: str) -> int:
             logger.warning(f"[Lote] História #{e['id']} ('{e['title']}') ausente na resposta — irá item a item.")
             continue
         result = _validate_result(payload, e["missing"])
-        _RESPONSE_CACHE[_cache_key(e["item"])] = result
+        _RESPONSE_CACHE[_cache_key(e["item"], run)] = result
         resolved += 1
         logger.info(
             f"[Lote OK] '{e['title']}' | Innovation={result['innovation_score']} | "
@@ -499,8 +541,19 @@ def _as_item_id(value) -> int | None:
 
 # ─── Helpers privados ──────────────────────────────────────────────────────────
 
-def _cache_key(item: dict) -> str:
-    return f"{(item.get('title') or '').strip()}::{(item.get('description') or '').strip()}"
+def _item_prefix(item: dict) -> str:
+    return f"{(item.get('title') or '').strip()}::{(item.get('description') or '').strip()}::"
+
+
+def _item_identity(item: dict) -> str:
+    """O que entra no prompt sobre a própria história: título, descrição e as métricas
+    a imputar (outra planilha com a mesma história e outros campos em branco pede
+    outra imputação)."""
+    return _item_prefix(item) + ",".join(sorted(_find_missing_metrics(item)))
+
+
+def _cache_key(item: dict, run: SemanticRun) -> str:
+    return f"{run.fingerprint}|{_item_identity(item)}"
 
 
 def _find_missing_metrics(item: dict) -> list[str]:
